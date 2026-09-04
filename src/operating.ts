@@ -285,6 +285,30 @@ export interface SessionRoomInput {
 
 export const DM_LIVE_HANDOFF_DEPLOYMENT_MODE = "dm-selected-from-live-handoff" as const;
 
+export const PLAYER_DECLARATION_DISPOSITIONS = [
+  "accepted",
+  "combined",
+  "delegated",
+  "deferred",
+  "player-named"
+] as const;
+export type PlayerDeclarationDisposition = (typeof PLAYER_DECLARATION_DISPOSITIONS)[number];
+export const ACTIVATING_PLAYER_DECLARATION_DISPOSITIONS = [
+  "accepted",
+  "combined",
+  "delegated",
+  "player-named"
+] as const satisfies readonly PlayerDeclarationDisposition[];
+
+export interface ParsedPlayerDeclaration {
+  id: string;
+  speaker: string | null;
+  wording: string | null;
+  disposition: PlayerDeclarationDisposition | "unclassified";
+  structureValid: boolean;
+  activating: boolean;
+}
+
 export interface PlayerDeclarationSelectionEvidence {
   authority: "player-declaration";
   sourcePath: string;
@@ -313,6 +337,9 @@ export type ResolvedRunSelectionEvidence =
       sourceContentHash: string;
       declarationId: string;
       selectionMarkerId: string | null;
+      declarationDisposition: (typeof ACTIVATING_PLAYER_DECLARATION_DISPOSITIONS)[number];
+      declarationSpeaker: string;
+      declarationWording: string;
     }
   | {
       authority: "dm-selected-from-live-handoff";
@@ -411,10 +438,10 @@ function fenceClosingLine(line: string, fence: OpenFence): string | null {
   return remainder;
 }
 
-function evidenceMarkerIds(contents: string, kind: "declaration" | "selection"): string[] {
-  const ids: string[] = [];
+function unfencedEvidenceLines(contents: string): { line: string; index: number }[] {
+  const lines: { line: string; index: number }[] = [];
   let fence: OpenFence | null = null;
-  for (const line of contents.split(/\r?\n/)) {
+  for (const [index, line] of contents.split(/\r?\n/).entries()) {
     if (fence) {
       const candidate = fenceClosingLine(line, fence);
       const closing = candidate?.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
@@ -427,12 +454,27 @@ function evidenceMarkerIds(contents: string, kind: "declaration" | "selection"):
       fence = opening;
       continue;
     }
+    lines.push({ line, index });
+  }
+  return lines;
+}
+
+function evidenceMarkerIds(contents: string, kind: "declaration" | "selection"): string[] {
+  const ids: string[] = [];
+  for (const { line } of unfencedEvidenceLines(contents)) {
     const marker = line.match(
       kind === "declaration"
         ? /^<!--\s*vcg:declaration\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\s*-->[ \t]*$/
         : /^<!--\s*vcg:selection\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\s*-->[ \t]*$/
     );
-    if (marker?.[1]) ids.push(marker[1]);
+    if (marker?.[1]) {
+      ids.push(marker[1]);
+      continue;
+    }
+    const markerPrefix = kind === "declaration" ? /^<!--\s*vcg:declaration\b/ : /^<!--\s*vcg:selection\b/;
+    if (markerPrefix.test(line)) {
+      throw new Error(`A standalone vcg:${kind} marker is malformed or missing its declaration ID.`);
+    }
   }
   return ids;
 }
@@ -443,6 +485,55 @@ function declarationMarkerIds(contents: string): string[] {
 
 function selectionMarkerIds(contents: string): string[] {
   return evidenceMarkerIds(contents, "selection");
+}
+
+function reviewedDeclarationDisposition(value: string): PlayerDeclarationDisposition {
+  const disposition = value.trim();
+  if (!PLAYER_DECLARATION_DISPOSITIONS.includes(disposition as PlayerDeclarationDisposition)) {
+    throw new Error(`Declaration disposition must be one of: ${PLAYER_DECLARATION_DISPOSITIONS.join(", ")}.`);
+  }
+  return disposition as PlayerDeclarationDisposition;
+}
+
+export function parsePlayerDeclarations(contents: string): ParsedPlayerDeclaration[] {
+  declarationMarkerIds(contents);
+  const physicalLines = contents.split(/\r?\n/);
+  const activating = new Set<string>(ACTIVATING_PLAYER_DECLARATION_DISPOSITIONS);
+  const declarations = unfencedEvidenceLines(contents).flatMap<ParsedPlayerDeclaration>(({ line, index }) => {
+    const marker = line.match(/^<!--\s*vcg:declaration\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\s*-->[ \t]*$/);
+    if (!marker?.[1]) return [];
+    const speaker = physicalLines[index + 1]?.match(/^- \*\*Speaker \/ owner:\*\* (.+)$/)?.[1] ?? null;
+    const wording = physicalLines[index + 2]?.match(/^- \*\*Verbatim wording:\*\* (.+)$/)?.[1] ?? null;
+    const dispositionValue = physicalLines[index + 3]?.match(/^- \*\*Disposition:\*\* (.+)$/)?.[1] ?? null;
+    const statusValid =
+      physicalLines[index + 4] === "- **Status:** confirmed player input; not itself a played outcome";
+    const canonicalDisposition = PLAYER_DECLARATION_DISPOSITIONS.includes(
+      dispositionValue as PlayerDeclarationDisposition
+    )
+      ? (dispositionValue as PlayerDeclarationDisposition)
+      : "unclassified";
+    const structureValid =
+      Boolean(speaker && wording && dispositionValue && statusValid) &&
+      speaker === speaker?.trim() &&
+      wording === wording?.trim() &&
+      dispositionValue === dispositionValue?.trim() &&
+      canonicalDisposition !== "unclassified";
+    return [
+      {
+        id: marker[1],
+        speaker,
+        wording,
+        disposition: canonicalDisposition,
+        structureValid,
+        activating: structureValid && activating.has(canonicalDisposition)
+      }
+    ];
+  });
+  const declarationIds = declarations.map(({ id }) => id);
+  if (new Set(declarationIds).size !== declarationIds.length) {
+    throw new Error("Player-declaration evidence contains duplicate declaration IDs.");
+  }
+  return declarations;
 }
 
 function selectedLeadIdentifier(value: unknown): string {
@@ -551,8 +642,14 @@ export function validateManagedWritePath(value: string): string {
   }
   const filename = path.split("/").pop() ?? "";
   const extension = filename.includes(".") ? filename.split(".").pop()?.toLocaleLowerCase("en-US") ?? "" : "";
-  if (!MANAGED_WRITE_EXTENSIONS.has(extension)) {
-    throw new Error(`Managed writes require an allowlisted file extension: .${[...MANAGED_WRITE_EXTENSIONS].join(", .")}.`);
+  const isLedgerData =
+    extension === "jsonl" && path.startsWith(`${VAULT_PATHS.evidenceLedgerRoot}/`);
+  const isRecoveryManifest =
+    extension === "json" && path.startsWith(`${VAULT_PATHS.vc4RecoveryRoot}/`);
+  if (!MANAGED_WRITE_EXTENSIONS.has(extension) && !isLedgerData && !isRecoveryManifest) {
+    throw new Error(
+      "Managed writes require an allowlisted file extension and location: Markdown, Evidence Ledger .jsonl, or Veiled Chicago 4.0 recovery .json."
+    );
   }
   return path;
 }
@@ -564,8 +661,12 @@ export function normalizeSessionRoomPath(value: string): string {
   }
   const relative = path.slice(VAULT_PATHS.sessionsRoot.length + 1);
   const segments = relative.toLowerCase().split("/");
-  if (segments.some((segment) => segment === "_future-planning" || segment === "_archive")) {
-    throw new Error("An archived or future-planning source packet cannot be selected as the active session room.");
+  if (
+    segments.some(
+      (segment) => segment === "_future-planning" || segment === "_archive" || segment === "future sessions"
+    )
+  ) {
+    throw new Error("An archived, future-planning, or aggregate Future Sessions packet cannot be selected as the active session room.");
   }
   if (relative.includes("/")) throw new Error("An active session room must be a direct child of the Sessions root.");
   return path;
@@ -628,6 +729,12 @@ export function contentHash(contents: string): string {
   return createHash("sha256").update(contents, "utf8").digest("hex");
 }
 
+function validateEvidenceReadPath(value: string): string {
+  const path = normalizeVaultPath(value);
+  if (/^9-System\/Recovery\/campaign-closeout\/session-[1-9]\d*\/.+\.json$/u.test(path)) return path;
+  return validateManagedWritePath(path);
+}
+
 export function buildTargetBaseline(
   pathValue: string,
   kind: OperationTargetKind,
@@ -635,7 +742,7 @@ export function buildTargetBaseline(
   mtime: number | null,
   size: number | null
 ): ReviewedTargetBaseline {
-  const path = validateManagedWritePath(pathValue);
+  const path = validateEvidenceReadPath(pathValue);
   if (kind === "file") {
     if (contents === null || !Number.isFinite(mtime) || Number(mtime) < 0 || !Number.isFinite(size) || Number(size) < 0) {
       throw new Error(`File baseline is incomplete: ${path}`);
@@ -767,13 +874,13 @@ export function validateProposal(proposal: MutationProposal): void {
     throw new Error("Proposal evidence sources must be an array.");
   }
   const evidenceSources = proposal.evidenceSources ?? [];
-  if (evidenceSources.length > 8) throw new Error("A proposal can bind at most 8 evidence sources.");
+  if (evidenceSources.length > 64) throw new Error("A proposal can bind at most 64 evidence sources.");
   const evidencePaths = new Set<string>();
   for (const source of evidenceSources) {
     if (!source || typeof source !== "object" || typeof source.path !== "string") {
       throw new Error("Proposal contains an invalid evidence source.");
     }
-    const path = validateManagedWritePath(source.path);
+    const path = validateEvidenceReadPath(source.path);
     if (path !== source.path) throw new Error(`Evidence source path must already be normalized: ${source.path}`);
     if (typeof source.contentHash !== "string" || !/^[a-f0-9]{64}$/.test(source.contentHash)) {
       throw new Error(`Evidence source requires a SHA-256 content hash: ${path}`);
@@ -860,7 +967,7 @@ export function buildSessionRoomProposal(input: SessionRoomInput): MutationPropo
       path: `${roomPath}/README.md`,
       contents:
         sessionFrontmatter(`${displayName} Room`, input.createdDate, ["Category/Session-Room"]) +
-        `# ${displayName} Room\n\n> [!important] Authority boundary\n> This is an explicitly selected working room. It does not set \`next_session\`, establish chronology, or promote prep into played fact.\n\n## Operating sequence\n\n1. Establish exactly one supported selection authority: a verbatim player declaration or an explicit DM selection from the live handoff.\n2. Complete preflight and readiness checks.\n3. Generate a draft RUN only after the selection evidence validates.\n4. Capture live events as confirmed, contested, or unknown.\n5. Review candidates before any canonical owner changes.\n`
+        `# ${displayName} Room\n\n> [!important] Authority boundary\n> This is an explicitly selected working room. It does not set \`next_session\`, establish chronology, or promote prep into played fact.\n\n## Operating sequence\n\n1. Capture verbatim player declarations with an explicit reviewed disposition, or use an explicit DM selection from the live handoff.\n2. When direction changes or multiple declarations exist, append a native reviewed selection receipt naming one actual declaration ID.\n3. Complete preflight and readiness checks.\n4. Generate a draft RUN only after the latest selection evidence validates.\n5. Capture live events as confirmed, contested, or unknown.\n6. Review candidates before any canonical owner changes.\n`
     },
     {
       kind: "create",
@@ -874,7 +981,7 @@ export function buildSessionRoomProposal(input: SessionRoomInput): MutationPropo
       path: file("Decision Intake"),
       contents:
         sessionFrontmatter(`${displayName} Decision Intake`, input.createdDate, ["Category/Decision-Intake"]) +
-        `# ${displayName} Decision Intake\n\n> Player wording is append-only evidence. Corrections add a new entry; they do not replace the original. A DM-selected live-handoff authority remains in Current State and is never copied here as player intent.\n\nWhen more than one standalone declaration marker exists, RUN generation requires exactly one separate standalone selection marker naming the chosen declaration ID. The marker shape is \`vcg:selection <declaration-id>\` inside an HTML comment; examples inside code fences do not count.\n\n## Declarations\n\n_No declaration recorded._\n`
+        `# ${displayName} Decision Intake\n\n> Player wording is append-only evidence. Corrections add a new entry; they do not replace the original. A DM-selected live-handoff authority remains in Current State and is never copied here as player intent.\n\nEach declaration binds its marker, speaker, verbatim wording, disposition, and status. Only \`accepted\`, \`combined\`, \`delegated\`, or \`player-named\` dispositions can authorize RUN; \`deferred\` and unclassified entries cannot. When direction changes or multiple declarations exist, use the native Select Player Declaration action. Each review appends a standalone \`vcg:selection <declaration-id>\` receipt; the latest valid receipt controls while earlier receipts remain audit history. Examples inside code fences do not count.\n\n## Declarations\n\n_No declaration recorded._\n`
     },
     {
       kind: "create",
@@ -895,7 +1002,7 @@ export function buildSessionRoomProposal(input: SessionRoomInput): MutationPropo
       path: file("Readiness Board"),
       contents:
         sessionFrontmatter(`${displayName} Readiness Board`, input.createdDate, ["Category/Session-Readiness"]) +
-        `# ${displayName} Readiness Board\n\n- [ ] Exactly one supported selection-evidence authority exists\n- [ ] Player path has a verbatim declaration marker and, when multiple declarations exist, exactly one standalone selection marker; or DM path has the exact Current State deployment mode and selected lead\n- [ ] Preflight is complete\n- [ ] Draft RUN cites its selection authority, Decision Intake when applicable, and Current State snapshot\n- [ ] Map / fallback contract is ready\n- [ ] Player-facing surfaces pass the audience gate\n- [ ] Recording consent and retention are documented\n- [ ] No unresolved blocker remains hidden\n`
+        `# ${displayName} Readiness Board\n\n- [ ] Exactly one supported selection-evidence authority exists\n- [ ] Player path binds one structurally complete declaration with an activating disposition and uses the latest valid selection receipt when present; or DM path has the exact Current State deployment mode and selected lead\n- [ ] Preflight is complete\n- [ ] Draft RUN cites its selection authority, disposition, verbatim wording, Decision Intake when applicable, and Current State snapshot\n- [ ] Map / fallback contract is ready\n- [ ] Player-facing surfaces pass the audience gate\n- [ ] Recording consent and retention are documented\n- [ ] No unresolved blocker remains hidden\n`
     },
     {
       kind: "create",
@@ -954,6 +1061,7 @@ export function buildDeclarationProposal(input: {
   const displayName = normalizeSessionDisplayName(roomPath, input.displayName);
   const wording = input.wording.trim();
   const speaker = inlineText(input.speaker, "Speaker");
+  const disposition = reviewedDeclarationDisposition(input.disposition);
   if (!wording || !speaker) throw new Error("Player wording and speaker are required.");
   const path = `${roomPath}/${displayName} Decision Intake.md`;
   const contents =
@@ -961,12 +1069,60 @@ export function buildDeclarationProposal(input: {
     `<!-- vcg:declaration ${input.proposalId} -->\n` +
     `- **Speaker / owner:** ${speaker}\n` +
     `- **Verbatim wording:** ${inlineText(wording, "Player wording")}\n` +
-    `- **Disposition:** ${input.disposition.trim() || "unclassified"}\n` +
+    `- **Disposition:** ${disposition}\n` +
     `- **Status:** confirmed player input; not itself a played outcome\n`;
   const proposal: MutationProposal = {
     id: input.proposalId,
     title: "Record player declaration",
     summary: `Append verbatim player-owned evidence to ${path}.`,
+    phase: "propose",
+    canonImpact: "candidate-only",
+    operations: [{ kind: "append", path, contents }]
+  };
+  validateProposal(proposal);
+  return proposal;
+}
+
+export function buildDeclarationSelectionProposal(input: {
+  roomPath: string;
+  displayName: string;
+  declarationId: string;
+  decisionIntakeContents: string;
+  timestamp: string;
+  proposalId: string;
+}): MutationProposal {
+  const roomPath = normalizeSessionRoomPath(input.roomPath);
+  const displayName = normalizeSessionDisplayName(roomPath, input.displayName);
+  const path = `${roomPath}/${displayName} Decision Intake.md`;
+  const declarations = parsePlayerDeclarations(input.decisionIntakeContents);
+  if (declarations.length === 0) {
+    throw new Error("Declaration selection requires at least one structured declaration in Decision Intake.");
+  }
+  const declarationId = input.declarationId.trim();
+  const declaration = declarations.find((candidate) => candidate.id === declarationId);
+  if (!declaration) {
+    throw new Error("The selected declaration ID is not present in the reviewed Decision Intake snapshot.");
+  }
+  if (!declaration.structureValid || declaration.disposition === "unclassified") {
+    throw new Error(`Declaration ${declaration.id} is unclassified or structurally incomplete and cannot authorize RUN.`);
+  }
+  if (!declaration.activating) {
+    throw new Error(`Declaration ${declaration.id} has inactive disposition '${declaration.disposition}' and cannot authorize RUN.`);
+  }
+  const priorSelectionId = selectionMarkerIds(input.decisionIntakeContents).at(-1) ?? null;
+  const snapshotHash = contentHash(input.decisionIntakeContents);
+  const contents =
+    `\n### Declaration selection ${inlineText(input.timestamp, "Selection timestamp")}\n\n` +
+    `<!-- vcg:selection ${declaration.id} -->\n` +
+    `- **Selected declaration ID:** \`${declaration.id}\`\n` +
+    `- **Reviewed disposition:** ${declaration.disposition}\n` +
+    `- **Previous effective selection:** ${priorSelectionId ? `\`${priorSelectionId}\`` : "none"}\n` +
+    `- **Decision Intake snapshot before append:** SHA-256 \`${snapshotHash}\`\n` +
+    `- **Audit:** explicit native Control Plane review; declaration wording remains append-only and unchanged\n`;
+  const proposal: MutationProposal = {
+    id: input.proposalId,
+    title: "Select player declaration",
+    summary: `Append a reviewed selection receipt for declaration ${declaration.id} to ${path}.`,
     phase: "propose",
     canonImpact: "candidate-only",
     operations: [{ kind: "append", path, contents }]
@@ -1132,36 +1288,56 @@ export function resolveRunSelectionEvidence(input: {
     if (sourcePath !== expectedPath) {
       throw new Error(`Player-declaration evidence must come from the active room Decision Intake: ${expectedPath}`);
     }
-    const declarationIds = declarationMarkerIds(candidate.contents);
-    if (declarationIds.length === 0) {
+    const declarations = parsePlayerDeclarations(candidate.contents);
+    if (declarations.length === 0) {
       if (legacyEvidenceSupplied) {
         throw new Error("RUN generation is blocked until declaration evidence exists in Decision Intake.");
       }
       throw new Error("Player-declaration selection evidence requires an exact standalone vcg:declaration marker.");
     }
-    if (new Set(declarationIds).size !== declarationIds.length) {
-      throw new Error("Player-declaration evidence contains duplicate declaration markers.");
-    }
+    const declarationIds = declarations.map(({ id }) => id);
     const selectionIds = selectionMarkerIds(candidate.contents);
-    if (selectionIds.length > 1) {
-      throw new Error("Player-declaration evidence requires at most one standalone vcg:selection marker.");
+    const unknownSelectionId = selectionIds.find((selectionId) => !declarationIds.includes(selectionId));
+    if (unknownSelectionId) {
+      throw new Error(
+        `The standalone vcg:selection marker names unknown declaration ID '${unknownSelectionId}' in Decision Intake.`
+      );
     }
-    const selectionMarkerId = selectionIds[0] ?? null;
+    const selectionMarkerId = selectionIds.at(-1) ?? null;
     if (declarationIds.length > 1 && !selectionMarkerId) {
       throw new Error(
-        "Multiple player declarations require exactly one explicit standalone vcg:selection marker."
+        "Multiple player declarations require an explicit standalone vcg:selection marker; append a reviewed selection receipt."
       );
     }
     const declarationId = selectionMarkerId ?? declarationIds[0];
-    if (!declarationId || !declarationIds.includes(declarationId)) {
-      throw new Error("The standalone vcg:selection marker must name a declaration marker in the same Decision Intake.");
+    const declaration = declarations.find((candidateDeclaration) => candidateDeclaration.id === declarationId);
+    if (!declaration) {
+      throw new Error("The latest standalone vcg:selection marker must name a declaration in the same Decision Intake.");
+    }
+    if (
+      !declaration.structureValid ||
+      !declaration.speaker ||
+      !declaration.wording ||
+      declaration.disposition === "unclassified"
+    ) {
+      throw new Error(
+        `Declaration ${declaration.id} is unclassified or structurally incomplete and cannot authorize RUN.`
+      );
+    }
+    if (!declaration.activating) {
+      throw new Error(
+        `Declaration ${declaration.id} has inactive disposition '${declaration.disposition}' and cannot authorize RUN.`
+      );
     }
     return {
       authority: candidate.authority,
       sourcePath,
       sourceContentHash: contentHash(candidate.contents),
-      declarationId,
-      selectionMarkerId
+      declarationId: declaration.id,
+      selectionMarkerId,
+      declarationDisposition: declaration.disposition as (typeof ACTIVATING_PLAYER_DECLARATION_DISPOSITIONS)[number],
+      declarationSpeaker: declaration.speaker,
+      declarationWording: declaration.wording
     };
   }
 
@@ -1201,9 +1377,11 @@ function runSelectionEvidenceMarkdown(evidence: ResolvedRunSelectionEvidence): s
       `- **Evidence snapshot:** SHA-256 \`${evidence.sourceContentHash}\`\n` +
       `- **Evidence marker:** \`vcg:declaration ${evidence.declarationId}\`\n` +
       (evidence.selectionMarkerId
-        ? `- **Selection marker:** \`vcg:selection ${evidence.selectionMarkerId}\`\n`
+        ? `- **Latest selection marker:** \`vcg:selection ${evidence.selectionMarkerId}\`\n`
         : `- **Selection marker:** not required; the Decision Intake contains exactly one declaration\n`) +
-      `- **Player wording:** copy the reviewed verbatim statement here\n` +
+      `- **Reviewed disposition:** ${evidence.declarationDisposition}\n` +
+      `- **Speaker / owner:** ${inlineText(evidence.declarationSpeaker, "Declaration speaker")}\n` +
+      `- **Player wording:** ${inlineText(evidence.declarationWording, "Declaration wording")}\n` +
       `- **Selected lead:** do not infer; derive only from the reviewed declaration\n`
     );
   }

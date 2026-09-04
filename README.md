@@ -2,7 +2,7 @@
 
 A desktop-only Obsidian plugin that turns the Veiled Chicago campaign vault into an application-like control surface. It provides a six-route semantic HTML shell, native command and entity navigation, a first-party startup surface, safe Markdown compatibility renderers, fixed Obsidian adapters, and a deliberately narrow local-automation bridge.
 
-Version 1.4.1 removes the three Custom Frames command dependencies without changing action IDs: the map, 5eTools, and Kobold+ routes now reuse an existing matching Obsidian core Web Viewer leaf or open one validated tab. Version 1.4.0 remains the query, source-policy, native-session-selection, and complete RUN-evidence hardening release.
+Version 1.5.0 adds the local-first Veiled Chicago 4.0 operating slices: append-only evidence and review ledgers, resumable session lifecycle, contextual live-table operations, transactional world-state proposals with rollback, and an offline-safe evidence-grounded AI workbench. Version 1.4.2 remains the player-direction hardening release, with 1.4.1 as the Web Viewer migration.
 
 ## Install with BRAT
 
@@ -27,14 +27,19 @@ Reload Obsidian, enable the plugin under **Community plugins**, and open the con
 ## What it does
 
 - Builds a responsive, semantic HTML application shell with Home, Session, Create, World, Tools, and System routes.
-- Registers 56 fixed navigation, creation, session, governance, installed-plugin, integration, and local-script actions while retaining all 55 version 1.2 IDs.
+- Registers 79 fixed navigation, evidence, lifecycle, table, governance, installed-plugin, integration, and local-script actions while retaining every prior action ID.
 - Provides native fuzzy command search with query-aware ranking, capped favorites and recents, bounded in-memory route history, and a persistent observed-context pane.
 - Opens or reuses exactly one Control Plane leaf at layout ready by default; the validated `startupSurface` setting can leave the saved layout unchanged.
 - Groups dense route actions by their compiled taxonomy and exposes keyboard-operable in-page group links without duplicating actions.
 - Provides a lazy, fixed-root entity navigator over cached frontmatter for NPCs, locations, factions, items, and session records, with debounced search and explicit result relationships; it does not read note bodies or claim semantic similarity.
 - Provides a dynamic Live Edge Router that reads explicit Current State and a separately selected active room without inferring chronology.
 - Creates schema-driven draft notes through preview-bound target baselines and a rollback-aware transaction broker.
-- Selects only existing direct-child session folders through a native fuzzy chooser, revalidates the folder before use, scaffolds session rooms, captures verbatim declarations and live events, gates RUN generation on exactly one validated selection-evidence authority, and routes promotion through human review.
+- Selects only eligible existing direct-child session folders through a native fuzzy chooser, revalidates the folder before use, scaffolds session rooms, captures verbatim declarations and live events, appends reviewed declaration-selection receipts without erasing history, gates RUN generation on exactly one validated selection-evidence authority, and routes promotion through human review.
+- Captures table facts, both exact selection-evidence modes, open questions, rulings, and integration failures into append-only schema-1 ledgers; reviews and proposals remain distinct and no capture mutates canon.
+- Compiles a resumable `idle → selected → preflight → ready → live → paused → closeout → reviewed → closed` session lifecycle from verified evidence, reuses required leaves, and writes closeout/handoff artifacts as conditional or proposed material.
+- Ranks common table routes in one or two actions, emits exactly one receipt per mutation, and reports unavailable optional integrations with deterministic local fallbacks rather than fabricated success.
+- Analyzes six world-state entity classes into deterministic reviewed change sets and generates a machine-readable rollback manifest before any approved batch write.
+- Keeps AI disabled by default, bounds and cites context, returns `insufficient evidence` for unsupported questions, and redacts excluded source identifiers from player-safe context metadata.
 - Defines six guarded AI context configurations. They constrain this plugin's surfaces but do not claim provider-side retrieval enforcement.
 - Renders bounded, allowlisted `vcg-control` Markdown blocks under a typed navigation-only source policy; note content cannot expose workflows, Obsidian commands, integrations, external URLs, recording, processes, scripts, paths, arguments, or shell fragments.
 - Renders legacy `ad-statblock` blocks as labelled, non-executable Markdown after neutralizing HTML, embeds, executable code-block processors, Dataview expressions, and Meta Bind directives.
@@ -48,9 +53,9 @@ The dashboard resolves campaign state from `1-Campaign/DM/Current State of Affai
 
 The three stable web-route actions are `open-veiled-map`, `open-5etools`, and `open-kobold-club`. The local map accepts only the configured credential-free `http://127.0.0.1`, `http://localhost`, or `http://[::1]` URL. 5eTools and Kobold+ use the fixed HTTPS allowlist in [`src/web-viewer.ts`](src/web-viewer.ts). An existing `webviewer` leaf with the same canonical URL is revealed; otherwise the plugin opens one new tab using the first-party navigation input `{ url, navigate: true }`. It validates the view type immediately and then boundedly waits for Web Viewer to persist the canonical URL because `mode` belongs to Web Viewer's output state. Unknown actions, changed fixed targets, credentials, non-HTTP(S) schemes, remote map hosts, malformed URLs, asynchronous state drift, timeouts, and plugin unload fail closed; a newly created rejected or canceled leaf is detached.
 
-The active session room is a separate, explicit plugin-local selection. The native chooser lists only existing direct children of `1-Campaign/Sessions`, and the selected folder is revalidated before it is committed, displayed, or used by a workflow. Selecting it never writes Current State, chooses a lead, establishes chronology, or promotes a draft. The room name must match the selected folder basename so workflow filenames cannot escape the room.
+The active session room is a separate, explicit plugin-local selection. The native chooser lists only eligible existing direct children of `1-Campaign/Sessions`; `_Future Planning`, `_Archive`, and the aggregate `Future Sessions` folder are ineligible. The selected folder is revalidated before it is committed, displayed, or used by a workflow. Selecting it never writes Current State, chooses a lead, establishes chronology, or promotes a draft. The room name must match the selected folder basename so workflow filenames cannot escape the room.
 
-RUN generation accepts exactly one of two source-citing evidence authorities: an exact standalone `vcg:declaration <id>` marker in the active room's `<display name> Decision Intake.md`, or the exact `deployment_mode: dm-selected-from-live-handoff` plus one safe scalar `selected_lead` parsed from `1-Campaign/DM/Current State of Affairs.md`. A single declaration is unambiguous; multiple declaration markers require exactly one separate standalone `vcg:selection <declaration-id>` marker naming a declaration in that same Decision Intake. Zero authorities, both authorities, duplicate markers, missing or conflicting selection markers, markers inside fenced or indented code, a mismatched source path, incomplete DM fields, or fields that do not match the bound snapshot fail closed. Every RUN binds Current State and derives its latest-played label from that snapshot; the player path additionally binds Decision Intake, while the DM path requires its authority fields to match the same Current State hash. The DM path is labelled as DM authority and never represented as player wording. The reviewed proposal displays the complete SHA-256/size/mtime evidence read set and re-reads and re-hashes it after target preflight but before any mutation. The older `declarationEvidence` builder input remains accepted as a player-declaration compatibility path, but cannot be combined with the typed evidence input and does not bypass the Current State requirement.
+RUN generation accepts exactly one of two source-citing evidence authorities: a structurally complete standalone `vcg:declaration <id>` record in the active room's `<display name> Decision Intake.md`, or the exact `deployment_mode: dm-selected-from-live-handoff` plus one safe scalar `selected_lead` parsed from `1-Campaign/DM/Current State of Affairs.md`. A player declaration binds its speaker, verbatim wording, and reviewed disposition. Only `accepted`, `combined`, `delegated`, and `player-named` activate it; `deferred`, missing, or unclassified dispositions fail closed. A single active declaration is unambiguous. Multiple declarations require append-only reviewed `vcg:selection <declaration-id>` receipts, and the latest marker selects current direction without deleting history. Every marker must name a declaration in that same intake. Zero authorities, both authorities, duplicate declaration IDs, missing selection for multiple declarations, malformed or unknown selectors, code-fenced markers, a mismatched source path, incomplete DM fields, or fields that do not match the bound snapshot fail closed. Every RUN binds Current State and derives its latest-played label from that snapshot; the player path additionally binds Decision Intake, while the DM path requires its authority fields to match the same Current State hash. The DM path is labelled as DM authority and never represented as player wording. The reviewed proposal displays the complete SHA-256/size/mtime evidence read set and re-reads and re-hashes it after target preflight but before any mutation. The older `declarationEvidence` builder input remains accepted as a player-declaration compatibility path, but cannot be combined with the typed evidence input and does not bypass the Current State requirement.
 
 See [FEATURE_COVERAGE.md](FEATURE_COVERAGE.md) for the exact implementation status and ownership boundary of all fifty operating upgrades.
 
@@ -84,6 +89,7 @@ These IDs are stable command and hotkey targets. Only navigation actions whose c
 - `scaffold-active-session-room`
 - `open-session-preflight`
 - `capture-player-declaration`
+- `select-player-declaration`
 - `generate-session-run`
 - `open-session-readiness`
 - `capture-live-event`
@@ -151,6 +157,14 @@ Session rooms are direct children of `1-Campaign/Sessions`. Quick capture append
 - The plugin sends no telemetry and performs no background network requests.
 - Settings and capped recent results are stored in the plugin's local `data.json`; that file is intentionally excluded from git.
 - Do not commit REST API keys, credentials, or private campaign output.
+
+## Reviewed session completion
+
+Ending an active session first enters closeout. Repeating **End Session** in closeout or reviewed state offers existing applied receipts for that exact numbered room. The native action runs `scripts/verify-session-closeout.py` against the selected vault's maintained closeout authority, checks the strict played journal, Table Log, named approval, original sealed transaction, owner after-hashes and backups, then previews only operational lifecycle/receipt appends. Execution rechecks the entire verification result. Missing or stale evidence cannot clear the active-session lock.
+
+A session with no accepted owner changes uses the vault's explicit `seal --no-owner-changes` contract after every captured event has a reviewed rejected/deferred disposition and reason. A truly empty capture requires explicit `propose --allow-empty-capture` as well. Those flags do not establish play or approve a session; the receipt records zero owner writes. Normal owner-changing transactions retain their original hash contract.
+
+The bridge needs Python 3.11+ and the selected vault's documented automation dependencies. It uses `PYTHON_BIN` when supplied, otherwise an available Homebrew interpreter or `python3`. Optional integration verification against a local vault runs `python3 tests/session-closeout-bridge.integration.py --vault /path/to/vault`; its tests mutate disposable fixtures only.
 
 ## Development
 

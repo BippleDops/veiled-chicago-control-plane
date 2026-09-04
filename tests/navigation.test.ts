@@ -292,17 +292,43 @@ assert.deepEqual(
   [],
   "Every 1.2 action ID must remain present in 1.3."
 );
-assert.equal(CONTROL_ACTIONS.length, 56);
+assert.equal(CONTROL_ACTIONS.length, 79);
 assert.equal(currentActionIds.size, CONTROL_ACTIONS.length);
 assert.equal(validateActionNavigation(CONTROL_ACTIONS).length, CONTROL_ACTIONS.length);
 assert.deepEqual(
   [
-    "open-omnisearch"
+    "open-omnisearch",
+    "select-player-declaration",
+    "capture-table-fact",
+    "capture-selection-evidence",
+    "capture-open-question",
+    "capture-ruling",
+    "queue-canon-proposal",
+    "review-evidence",
+    "prepare-session",
+    "run-session-preflight",
+    "start-session",
+    "pause-session",
+    "resume-active-session",
+    "end-session",
+    "generate-handoff",
+    "open-reconciliation-queue",
+    "open-table-operations",
+    "record-table-state",
+    "queue-audio",
+    "reveal-reviewed-handout",
+    "report-integration-failure",
+    "review-world-state-proposals",
+    "apply-reviewed-world-state",
+    "open-ai-workbench"
   ].filter((id) => !currentActionIds.has(id)),
   [],
-  "The only 1.3 action addition must be compiled."
+  "The post-1.2 action additions must be compiled."
 );
-assert.deepEqual([...currentActionIds].filter((id) => !(V1_2_ACTION_IDS as readonly string[]).includes(id)), ["open-omnisearch"]);
+assert.equal(
+  [...currentActionIds].filter((id) => !(V1_2_ACTION_IDS as readonly string[]).includes(id)).length,
+  24
+);
 assert.equal(ACTION_BY_ID.get("open-quick-switcher")?.target, "switcher:open");
 assert.equal(ACTION_BY_ID.get("open-omnisearch")?.target, "omnisearch:show-modal");
 assert.equal(ACTION_BY_ID.get("open-bookmarks")?.target, "bookmarks:open");
@@ -311,4 +337,4 @@ assert.equal(ACTION_BY_ID.get("save-workspace")?.target, "workspaces:save");
 assert.equal(ACTION_BY_ID.get("start-audio-recorder")?.target, "audio-recorder:start");
 assert.match(ACTION_BY_ID.get("start-audio-recorder")?.confirm ?? "", /consent/i);
 
-console.log("navigation-tests PASS routes, normalization, history, 55-ID compatibility, and 56-action registry");
+console.log("navigation-tests PASS routes, normalization, history, 55-ID compatibility, and 79-action registry");

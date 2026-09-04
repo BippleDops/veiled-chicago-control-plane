@@ -28,6 +28,7 @@ for (const id of [
   "open-terminal",
   "start-audio-recorder",
   "capture-player-declaration",
+  "select-player-declaration",
   "generate-session-run",
   "capture-live-event"
 ]) {
@@ -72,6 +73,9 @@ const mainSource = readFileSync("src/main.ts", "utf8");
 assert.match(mainSource, /class SessionRoomSuggestModal extends FuzzySuggestModal/);
 assert.match(mainSource, /root\.children/);
 assert.match(mainSource, /folder instanceof TFolder/);
+assert.match(mainSource, /openDeclarationSelection/);
+assert.match(mainSource, /Choose one reviewed declaration ID/);
+assert.match(mainSource, /parsePlayerDeclarations\(contents\)/);
 assert.match(mainSource, /sourceBlockReason\(action, source\)/);
 assert.match(mainSource, /const activeSession = this\.plugin\.activeSession\(\)/);
 assert.match(mainSource, /Stored selection is unavailable or no longer an existing direct-child session folder/);

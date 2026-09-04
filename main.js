@@ -40,6 +40,13 @@ var VAULT_PATHS = {
   sessionsRoot: "1-Campaign/Sessions",
   handoutsRoot: "1-Campaign/Handouts",
   operationsInboxRoot: "1-Campaign/DM/Operations Inbox",
+  evidenceLedgerRoot: "1-Campaign/DM/Evidence Ledger",
+  evidenceLedger: "1-Campaign/DM/Evidence Ledger/evidence.jsonl",
+  proposalLedger: "1-Campaign/DM/Evidence Ledger/proposals.jsonl",
+  reviewLedger: "1-Campaign/DM/Evidence Ledger/reviews.jsonl",
+  lifecycleLedger: "1-Campaign/DM/Evidence Ledger/lifecycle.jsonl",
+  receiptLedger: "1-Campaign/DM/Evidence Ledger/receipts.jsonl",
+  handoffDraftRoot: "1-Campaign/DM/Operations Inbox/Player Handoffs",
   worldRoot: "2-World/Chicago",
   mechanicsRoot: "3-Library/Mechanics",
   modulesRoot: "3-Library/Modules/Chicago",
@@ -47,6 +54,8 @@ var VAULT_PATHS = {
   systemRoot: "9-System",
   automationRoot: "9-System/Automation",
   automationScriptsRoot: "9-System/Automation/scripts",
+  vc4RecoveryRoot: "9-System/Recovery/Veiled Chicago 4.0",
+  vc4EvaluationRoot: "9-System/Evaluation/Veiled Chicago 4.0",
   mapAppRoot: "9-System/Apps/veiled-chicago-map",
   currentState: "1-Campaign/DM/Current State of Affairs.md",
   currentLeads: "1-Campaign/Party/Current Leads.md",
@@ -661,6 +670,54 @@ var BASE_CONTROL_ACTIONS = [
     kind: "workflow"
   },
   {
+    id: "capture-table-fact",
+    title: "Capture Table Fact",
+    description: "Append one sourced observation to the evidence ledger without changing canon.",
+    group: "Live operations",
+    icon: "notebook-pen",
+    kind: "workflow"
+  },
+  {
+    id: "capture-selection-evidence",
+    title: "Capture Selection Evidence",
+    description: "Capture one explicit player declaration or DM live-handoff selection for review.",
+    group: "Creation and session",
+    icon: "badge-check",
+    kind: "workflow"
+  },
+  {
+    id: "capture-open-question",
+    title: "Capture Open Question",
+    description: "Record an unresolved question as evidence instead of inventing an answer.",
+    group: "Live operations",
+    icon: "circle-help",
+    kind: "workflow"
+  },
+  {
+    id: "capture-ruling",
+    title: "Capture Ruling",
+    description: "Record a table ruling with actor, source, and review state.",
+    group: "Live operations",
+    icon: "scale",
+    kind: "workflow"
+  },
+  {
+    id: "queue-canon-proposal",
+    title: "Queue Canon Proposal",
+    description: "Queue an exact evidence-backed diff; canonical owners remain unchanged.",
+    group: "AI and governance",
+    icon: "git-pull-request-create",
+    kind: "workflow"
+  },
+  {
+    id: "review-evidence",
+    title: "Review Evidence",
+    description: "Approve, reject, conflict, stale, or supersede one immutable evidence record.",
+    group: "AI and governance",
+    icon: "list-checks",
+    kind: "workflow"
+  },
+  {
     id: "set-active-session-room",
     title: "Select Active Session Room",
     description: "Select an explicit working room without changing next_session or canon.",
@@ -705,11 +762,150 @@ var BASE_CONTROL_ACTIONS = [
     kind: "workflow"
   },
   {
+    id: "select-player-declaration",
+    title: "Select Player Declaration",
+    description: "Append a reviewed receipt selecting one actual declaration ID without changing player wording.",
+    group: "Creation and session",
+    icon: "list-checks",
+    kind: "workflow"
+  },
+  {
     id: "generate-session-run",
     title: "Generate Draft RUN",
     description: "Create conditional prep only after exactly one supported selection authority validates.",
     group: "Creation and session",
     icon: "file-lock-2",
+    kind: "workflow"
+  },
+  {
+    id: "prepare-session",
+    title: "Prepare Session",
+    description: "Bind one fresh approved selection and compile a cited conditional context manifest.",
+    group: "Creation and session",
+    icon: "package-check",
+    kind: "workflow"
+  },
+  {
+    id: "run-session-preflight",
+    title: "Run Preflight",
+    description: "Validate required session surfaces and advance only when every blocker is explicit.",
+    group: "Creation and session",
+    icon: "clipboard-check",
+    kind: "workflow"
+  },
+  {
+    id: "start-session",
+    title: "Start Session",
+    description: "Enter live play from ready state and reuse the compiled session surfaces.",
+    group: "Live operations",
+    icon: "play",
+    kind: "workflow"
+  },
+  {
+    id: "pause-session",
+    title: "Pause Session",
+    description: "Record a resumable pause without discarding the active session workspace.",
+    group: "Live operations",
+    icon: "pause",
+    kind: "workflow"
+  },
+  {
+    id: "resume-active-session",
+    title: "Resume Active Session",
+    description: "Recover and reopen the same active session after a pause or restart.",
+    group: "Live operations",
+    icon: "rotate-ccw",
+    kind: "workflow"
+  },
+  {
+    id: "end-session",
+    title: "End Session",
+    description: "Enter closeout and create a deterministic proposal packet without rewriting Current State.",
+    group: "Creation and session",
+    icon: "square",
+    kind: "workflow"
+  },
+  {
+    id: "generate-handoff",
+    title: "Generate Handoff",
+    description: "Build a bounded player-safe preview only from an issued whole-party handout.",
+    group: "Creation and session",
+    icon: "send",
+    kind: "workflow",
+    desktopOnly: true
+  },
+  {
+    id: "open-reconciliation-queue",
+    title: "Open Reconciliation Queue",
+    description: "Open the operational review queue for evidence and proposed state changes.",
+    group: "AI and governance",
+    icon: "list-todo",
+    kind: "note",
+    target: VAULT_PATHS.reviewQueueBase,
+    protocolSafe: true
+  },
+  {
+    id: "open-table-operations",
+    title: "Table Operations",
+    description: "Open phase-ranked live actions with explicit degraded and blocked states.",
+    group: "Live operations",
+    icon: "panel-top",
+    kind: "workflow"
+  },
+  {
+    id: "record-table-state",
+    title: "Record Condition, Damage, or Custody",
+    description: "Capture one explicit subject-state observation and emit one receipt.",
+    group: "Live operations",
+    icon: "heart-pulse",
+    kind: "workflow"
+  },
+  {
+    id: "queue-audio",
+    title: "Queue Audio",
+    description: "Queue one reviewed local vault audio file without autoplay or network access.",
+    group: "Live operations",
+    icon: "list-music",
+    kind: "workflow"
+  },
+  {
+    id: "reveal-reviewed-handout",
+    title: "Reveal Reviewed Handout",
+    description: "Open only an issued whole-party player handout after structural checks pass.",
+    group: "Live operations",
+    icon: "eye",
+    kind: "workflow"
+  },
+  {
+    id: "report-integration-failure",
+    title: "Report Integration Failure",
+    description: "Record an unavailable optional capability without claiming success.",
+    group: "Live operations",
+    icon: "triangle-alert",
+    kind: "workflow"
+  },
+  {
+    id: "review-world-state-proposals",
+    title: "Review World-State Proposals",
+    description: "Inspect deterministic evidence-backed diffs, conflicts, freshness, and affected paths.",
+    group: "AI and governance",
+    icon: "git-compare-arrows",
+    kind: "workflow"
+  },
+  {
+    id: "apply-reviewed-world-state",
+    title: "Apply Reviewed World-State Batch",
+    description: "Apply one approved versioned batch exactly once with a rollback manifest.",
+    group: "AI and governance",
+    icon: "shield-check",
+    kind: "workflow"
+  },
+  {
+    id: "open-ai-workbench",
+    title: "AI Workbench",
+    description: "Open the bounded, source-cited draft workbench when its explicit feature flag is enabled.",
+    group: "AI and governance",
+    icon: "brain-circuit",
     kind: "workflow"
   },
   {
@@ -1087,16 +1283,63 @@ var ACTION_NAVIGATION = {
   "open-dice-tray": { route: "tools", verb: "OPEN", keywords: ["roll", "tabletop"] },
   "create-managed-note": { route: "create", verb: "CREATE", keywords: ["schema", "draft", "entity"] },
   "capture-quick-inbox": { route: "create", verb: "CAPTURE", keywords: ["inbox", "intake", "idea"] },
+  "capture-table-fact": { route: "session", verb: "CAPTURE", keywords: ["observed", "fact", "evidence", "receipt"] },
+  "capture-selection-evidence": {
+    route: "session",
+    verb: "CAPTURE",
+    keywords: ["player declaration", "dm handoff", "authority", "verbatim"]
+  },
+  "capture-open-question": { route: "session", verb: "CAPTURE", keywords: ["unresolved", "unknown", "question"] },
+  "capture-ruling": { route: "session", verb: "CAPTURE", keywords: ["rules", "decision", "source"] },
+  "queue-canon-proposal": { route: "system", verb: "CREATE", keywords: ["exact diff", "evidence", "candidate"] },
+  "review-evidence": { route: "system", verb: "REVIEW", keywords: ["approve", "reject", "stale", "conflict"] },
   "set-active-session-room": { route: "session", verb: "SELECT", keywords: ["explicit", "working room"] },
   "open-active-session-control": { route: "session", verb: "OPEN", keywords: ["selected room", "control"] },
   "scaffold-active-session-room": { route: "session", verb: "CREATE", keywords: ["draft", "operating notes"] },
   "open-session-preflight": { route: "session", verb: "REVIEW", keywords: ["safety", "access", "readiness"] },
   "capture-player-declaration": { route: "session", verb: "CAPTURE", keywords: ["verbatim", "choice", "evidence"] },
+  "select-player-declaration": {
+    route: "session",
+    verb: "SELECT",
+    keywords: ["declaration id", "reviewed receipt", "direction change"]
+  },
   "generate-session-run": {
     route: "session",
     verb: "CREATE",
     keywords: ["conditional prep", "selection evidence", "declaration", "dm handoff"]
   },
+  "prepare-session": { route: "session", verb: "CREATE", keywords: ["selected", "context", "manifest", "cited"] },
+  "run-session-preflight": { route: "session", verb: "RUN", keywords: ["ready", "blocked", "workspace"] },
+  "start-session": { route: "session", verb: "START", keywords: ["live", "ready", "workspace"] },
+  "pause-session": { route: "session", verb: "STOP", keywords: ["pause", "resumable", "live"] },
+  "resume-active-session": { route: "session", verb: "START", keywords: ["restart", "recover", "resume"] },
+  "end-session": { route: "session", verb: "STOP", keywords: ["closeout", "packet", "proposal"] },
+  "generate-handoff": { route: "session", verb: "CREATE", keywords: ["player safe", "issued", "preview"] },
+  "open-reconciliation-queue": { route: "system", verb: "REVIEW", keywords: ["evidence", "proposal", "conflict"] },
+  "open-table-operations": { route: "session", verb: "OPEN", keywords: ["ranked", "phase", "live table"] },
+  "record-table-state": {
+    route: "session",
+    verb: "CAPTURE",
+    keywords: ["condition", "damage", "custody", "state"]
+  },
+  "queue-audio": { route: "session", verb: "CREATE", keywords: ["local", "audio", "queue", "no autoplay"] },
+  "reveal-reviewed-handout": { route: "session", verb: "OPEN", keywords: ["issued", "party", "player safe"] },
+  "report-integration-failure": {
+    route: "session",
+    verb: "CAPTURE",
+    keywords: ["failure", "degraded", "capability", "receipt"]
+  },
+  "review-world-state-proposals": {
+    route: "system",
+    verb: "REVIEW",
+    keywords: ["impact", "diff", "freshness", "backlinks"]
+  },
+  "apply-reviewed-world-state": {
+    route: "system",
+    verb: "RUN",
+    keywords: ["approve", "rollback", "transaction", "restore"]
+  },
+  "open-ai-workbench": { route: "system", verb: "OPEN", keywords: ["local", "citations", "insufficient evidence"] },
   "open-session-readiness": { route: "session", verb: "REVIEW", keywords: ["fail closed", "board"] },
   "capture-live-event": { route: "session", verb: "CAPTURE", keywords: ["table log", "confirmed", "contested"] },
   "open-promotion-review": { route: "session", verb: "REVIEW", keywords: ["canon", "evidence", "gate"] },
@@ -1312,6 +1555,46 @@ var ControlActionSearchModal = class extends import_obsidian.FuzzySuggestModal {
     }
   }
 };
+
+// src/modal-focus.ts
+var TAB_STOPS = "a[href], button, input, select, textarea, summary, [tabindex], [contenteditable='true'], audio[controls], video[controls]";
+function modalTabStops(modalEl) {
+  const view = modalEl.ownerDocument.defaultView;
+  return [...modalEl.querySelectorAll(TAB_STOPS)].filter((element) => {
+    if (element.tabIndex < 0 || element.matches(":disabled")) return false;
+    if (element.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]')) return false;
+    if (element.getClientRects().length === 0) return false;
+    if (typeof element.checkVisibility === "function") {
+      return element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    }
+    for (let current = element; current; current = current.parentElement) {
+      const style = view?.getComputedStyle(current);
+      if (style?.visibility === "hidden" || style?.visibility === "collapse" || style?.opacity === "0") return false;
+      if (current === modalEl) break;
+    }
+    return true;
+  }).sort((left, right) => (left.tabIndex || Number.MAX_SAFE_INTEGER) - (right.tabIndex || Number.MAX_SAFE_INTEGER));
+}
+function registerModalFocusTrap(modal) {
+  const moveFocus = (event) => {
+    const { modalEl } = modal;
+    if (!modalEl.isConnected) return true;
+    event.preventDefault();
+    const controls = modalTabStops(modalEl);
+    if (controls.length === 0) {
+      modalEl.tabIndex = -1;
+      modalEl.focus({ preventScroll: true });
+      return false;
+    }
+    const active = modalEl.ownerDocument.activeElement;
+    const index = controls.findIndex((element) => element === active);
+    const next = index < 0 ? event.shiftKey ? controls.length - 1 : 0 : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
+    controls[next]?.focus({ preventScroll: true });
+    return false;
+  };
+  modal.scope.register([], "Tab", moveFocus);
+  modal.scope.register(["Shift"], "Tab", moveFocus);
+}
 
 // src/capabilities.ts
 var INTERFACE_CAPABILITIES = [
@@ -1797,6 +2080,19 @@ var MANAGED_NOTE_SCHEMAS = [
   }
 ];
 var DM_LIVE_HANDOFF_DEPLOYMENT_MODE = "dm-selected-from-live-handoff";
+var PLAYER_DECLARATION_DISPOSITIONS = [
+  "accepted",
+  "combined",
+  "delegated",
+  "deferred",
+  "player-named"
+];
+var ACTIVATING_PLAYER_DECLARATION_DISPOSITIONS = [
+  "accepted",
+  "combined",
+  "delegated",
+  "player-named"
+];
 var PROTECTED_CANON_PATH_SET = new Set(PROTECTED_CANON_PATHS.map((path) => path.toLocaleLowerCase("en-US")));
 var MANAGED_WRITE_ROOTS = ["1-Campaign", "2-World", "3-Library", "9-System"];
 var MANAGED_WRITE_EXTENSIONS = /* @__PURE__ */ new Set(["md"]);
@@ -1863,10 +2159,10 @@ function fenceClosingLine(line, fence) {
   }
   return remainder;
 }
-function evidenceMarkerIds(contents, kind) {
-  const ids = [];
+function unfencedEvidenceLines(contents) {
+  const lines = [];
   let fence = null;
-  for (const line of contents.split(/\r?\n/)) {
+  for (const [index, line] of contents.split(/\r?\n/).entries()) {
     if (fence) {
       const candidate = fenceClosingLine(line, fence);
       const closing = candidate?.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
@@ -1879,10 +2175,24 @@ function evidenceMarkerIds(contents, kind) {
       fence = opening;
       continue;
     }
+    lines.push({ line, index });
+  }
+  return lines;
+}
+function evidenceMarkerIds(contents, kind) {
+  const ids = [];
+  for (const { line } of unfencedEvidenceLines(contents)) {
     const marker = line.match(
       kind === "declaration" ? /^<!--\s*vcg:declaration\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\s*-->[ \t]*$/ : /^<!--\s*vcg:selection\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\s*-->[ \t]*$/
     );
-    if (marker?.[1]) ids.push(marker[1]);
+    if (marker?.[1]) {
+      ids.push(marker[1]);
+      continue;
+    }
+    const markerPrefix = kind === "declaration" ? /^<!--\s*vcg:declaration\b/ : /^<!--\s*vcg:selection\b/;
+    if (markerPrefix.test(line)) {
+      throw new Error(`A standalone vcg:${kind} marker is malformed or missing its declaration ID.`);
+    }
   }
   return ids;
 }
@@ -1891,6 +2201,45 @@ function declarationMarkerIds(contents) {
 }
 function selectionMarkerIds(contents) {
   return evidenceMarkerIds(contents, "selection");
+}
+function reviewedDeclarationDisposition(value) {
+  const disposition = value.trim();
+  if (!PLAYER_DECLARATION_DISPOSITIONS.includes(disposition)) {
+    throw new Error(`Declaration disposition must be one of: ${PLAYER_DECLARATION_DISPOSITIONS.join(", ")}.`);
+  }
+  return disposition;
+}
+function parsePlayerDeclarations(contents) {
+  declarationMarkerIds(contents);
+  const physicalLines = contents.split(/\r?\n/);
+  const activating = new Set(ACTIVATING_PLAYER_DECLARATION_DISPOSITIONS);
+  const declarations = unfencedEvidenceLines(contents).flatMap(({ line, index }) => {
+    const marker = line.match(/^<!--\s*vcg:declaration\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})\s*-->[ \t]*$/);
+    if (!marker?.[1]) return [];
+    const speaker = physicalLines[index + 1]?.match(/^- \*\*Speaker \/ owner:\*\* (.+)$/)?.[1] ?? null;
+    const wording = physicalLines[index + 2]?.match(/^- \*\*Verbatim wording:\*\* (.+)$/)?.[1] ?? null;
+    const dispositionValue = physicalLines[index + 3]?.match(/^- \*\*Disposition:\*\* (.+)$/)?.[1] ?? null;
+    const statusValid = physicalLines[index + 4] === "- **Status:** confirmed player input; not itself a played outcome";
+    const canonicalDisposition = PLAYER_DECLARATION_DISPOSITIONS.includes(
+      dispositionValue
+    ) ? dispositionValue : "unclassified";
+    const structureValid = Boolean(speaker && wording && dispositionValue && statusValid) && speaker === speaker?.trim() && wording === wording?.trim() && dispositionValue === dispositionValue?.trim() && canonicalDisposition !== "unclassified";
+    return [
+      {
+        id: marker[1],
+        speaker,
+        wording,
+        disposition: canonicalDisposition,
+        structureValid,
+        activating: structureValid && activating.has(canonicalDisposition)
+      }
+    ];
+  });
+  const declarationIds = declarations.map(({ id }) => id);
+  if (new Set(declarationIds).size !== declarationIds.length) {
+    throw new Error("Player-declaration evidence contains duplicate declaration IDs.");
+  }
+  return declarations;
 }
 function selectedLeadIdentifier(value) {
   if (typeof value !== "string") {
@@ -1982,8 +2331,12 @@ function validateManagedWritePath(value) {
   }
   const filename = path.split("/").pop() ?? "";
   const extension = filename.includes(".") ? filename.split(".").pop()?.toLocaleLowerCase("en-US") ?? "" : "";
-  if (!MANAGED_WRITE_EXTENSIONS.has(extension)) {
-    throw new Error(`Managed writes require an allowlisted file extension: .${[...MANAGED_WRITE_EXTENSIONS].join(", .")}.`);
+  const isLedgerData = extension === "jsonl" && path.startsWith(`${VAULT_PATHS.evidenceLedgerRoot}/`);
+  const isRecoveryManifest = extension === "json" && path.startsWith(`${VAULT_PATHS.vc4RecoveryRoot}/`);
+  if (!MANAGED_WRITE_EXTENSIONS.has(extension) && !isLedgerData && !isRecoveryManifest) {
+    throw new Error(
+      "Managed writes require an allowlisted file extension and location: Markdown, Evidence Ledger .jsonl, or Veiled Chicago 4.0 recovery .json."
+    );
   }
   return path;
 }
@@ -1994,8 +2347,10 @@ function normalizeSessionRoomPath(value) {
   }
   const relative = path.slice(VAULT_PATHS.sessionsRoot.length + 1);
   const segments = relative.toLowerCase().split("/");
-  if (segments.some((segment) => segment === "_future-planning" || segment === "_archive")) {
-    throw new Error("An archived or future-planning source packet cannot be selected as the active session room.");
+  if (segments.some(
+    (segment) => segment === "_future-planning" || segment === "_archive" || segment === "future sessions"
+  )) {
+    throw new Error("An archived, future-planning, or aggregate Future Sessions packet cannot be selected as the active session room.");
   }
   if (relative.includes("/")) throw new Error("An active session room must be a direct child of the Sessions root.");
   return path;
@@ -2050,8 +2405,13 @@ function contentMatchesExpected(current, expected) {
 function contentHash(contents) {
   return (0, import_node_crypto.createHash)("sha256").update(contents, "utf8").digest("hex");
 }
+function validateEvidenceReadPath(value) {
+  const path = normalizeVaultPath(value);
+  if (/^9-System\/Recovery\/campaign-closeout\/session-[1-9]\d*\/.+\.json$/u.test(path)) return path;
+  return validateManagedWritePath(path);
+}
 function buildTargetBaseline(pathValue, kind, contents, mtime, size) {
-  const path = validateManagedWritePath(pathValue);
+  const path = validateEvidenceReadPath(pathValue);
   if (kind === "file") {
     if (contents === null || !Number.isFinite(mtime) || Number(mtime) < 0 || !Number.isFinite(size) || Number(size) < 0) {
       throw new Error(`File baseline is incomplete: ${path}`);
@@ -2154,13 +2514,13 @@ function validateProposal(proposal) {
     throw new Error("Proposal evidence sources must be an array.");
   }
   const evidenceSources = proposal.evidenceSources ?? [];
-  if (evidenceSources.length > 8) throw new Error("A proposal can bind at most 8 evidence sources.");
+  if (evidenceSources.length > 64) throw new Error("A proposal can bind at most 64 evidence sources.");
   const evidencePaths = /* @__PURE__ */ new Set();
   for (const source of evidenceSources) {
     if (!source || typeof source !== "object" || typeof source.path !== "string") {
       throw new Error("Proposal contains an invalid evidence source.");
     }
-    const path = validateManagedWritePath(source.path);
+    const path = validateEvidenceReadPath(source.path);
     if (path !== source.path) throw new Error(`Evidence source path must already be normalized: ${source.path}`);
     if (typeof source.contentHash !== "string" || !/^[a-f0-9]{64}$/.test(source.contentHash)) {
       throw new Error(`Evidence source requires a SHA-256 content hash: ${path}`);
@@ -2257,11 +2617,12 @@ function buildSessionRoomProposal(input) {
 
 ## Operating sequence
 
-1. Establish exactly one supported selection authority: a verbatim player declaration or an explicit DM selection from the live handoff.
-2. Complete preflight and readiness checks.
-3. Generate a draft RUN only after the selection evidence validates.
-4. Capture live events as confirmed, contested, or unknown.
-5. Review candidates before any canonical owner changes.
+1. Capture verbatim player declarations with an explicit reviewed disposition, or use an explicit DM selection from the live handoff.
+2. When direction changes or multiple declarations exist, append a native reviewed selection receipt naming one actual declaration ID.
+3. Complete preflight and readiness checks.
+4. Generate a draft RUN only after the latest selection evidence validates.
+5. Capture live events as confirmed, contested, or unknown.
+6. Review candidates before any canonical owner changes.
 `
     },
     {
@@ -2293,7 +2654,7 @@ compact: false
 
 > Player wording is append-only evidence. Corrections add a new entry; they do not replace the original. A DM-selected live-handoff authority remains in Current State and is never copied here as player intent.
 
-When more than one standalone declaration marker exists, RUN generation requires exactly one separate standalone selection marker naming the chosen declaration ID. The marker shape is \`vcg:selection <declaration-id>\` inside an HTML comment; examples inside code fences do not count.
+Each declaration binds its marker, speaker, verbatim wording, disposition, and status. Only \`accepted\`, \`combined\`, \`delegated\`, or \`player-named\` dispositions can authorize RUN; \`deferred\` and unclassified entries cannot. When direction changes or multiple declarations exist, use the native Select Player Declaration action. Each review appends a standalone \`vcg:selection <declaration-id>\` receipt; the latest valid receipt controls while earlier receipts remain audit history. Examples inside code fences do not count.
 
 ## Declarations
 
@@ -2330,9 +2691,9 @@ _No declaration recorded._
       contents: sessionFrontmatter(`${displayName} Readiness Board`, input.createdDate, ["Category/Session-Readiness"]) + `# ${displayName} Readiness Board
 
 - [ ] Exactly one supported selection-evidence authority exists
-- [ ] Player path has a verbatim declaration marker and, when multiple declarations exist, exactly one standalone selection marker; or DM path has the exact Current State deployment mode and selected lead
+- [ ] Player path binds one structurally complete declaration with an activating disposition and uses the latest valid selection receipt when present; or DM path has the exact Current State deployment mode and selected lead
 - [ ] Preflight is complete
-- [ ] Draft RUN cites its selection authority, Decision Intake when applicable, and Current State snapshot
+- [ ] Draft RUN cites its selection authority, disposition, verbatim wording, Decision Intake when applicable, and Current State snapshot
 - [ ] Map / fallback contract is ready
 - [ ] Player-facing surfaces pass the audience gate
 - [ ] Recording consent and retention are documented
@@ -2398,6 +2759,7 @@ function buildDeclarationProposal(input) {
   const displayName = normalizeSessionDisplayName(roomPath, input.displayName);
   const wording = input.wording.trim();
   const speaker = inlineText(input.speaker, "Speaker");
+  const disposition = reviewedDeclarationDisposition(input.disposition);
   if (!wording || !speaker) throw new Error("Player wording and speaker are required.");
   const path = `${roomPath}/${displayName} Decision Intake.md`;
   const contents = `
@@ -2406,13 +2768,55 @@ function buildDeclarationProposal(input) {
 <!-- vcg:declaration ${input.proposalId} -->
 - **Speaker / owner:** ${speaker}
 - **Verbatim wording:** ${inlineText(wording, "Player wording")}
-- **Disposition:** ${input.disposition.trim() || "unclassified"}
+- **Disposition:** ${disposition}
 - **Status:** confirmed player input; not itself a played outcome
 `;
   const proposal = {
     id: input.proposalId,
     title: "Record player declaration",
     summary: `Append verbatim player-owned evidence to ${path}.`,
+    phase: "propose",
+    canonImpact: "candidate-only",
+    operations: [{ kind: "append", path, contents }]
+  };
+  validateProposal(proposal);
+  return proposal;
+}
+function buildDeclarationSelectionProposal(input) {
+  const roomPath = normalizeSessionRoomPath(input.roomPath);
+  const displayName = normalizeSessionDisplayName(roomPath, input.displayName);
+  const path = `${roomPath}/${displayName} Decision Intake.md`;
+  const declarations = parsePlayerDeclarations(input.decisionIntakeContents);
+  if (declarations.length === 0) {
+    throw new Error("Declaration selection requires at least one structured declaration in Decision Intake.");
+  }
+  const declarationId = input.declarationId.trim();
+  const declaration = declarations.find((candidate) => candidate.id === declarationId);
+  if (!declaration) {
+    throw new Error("The selected declaration ID is not present in the reviewed Decision Intake snapshot.");
+  }
+  if (!declaration.structureValid || declaration.disposition === "unclassified") {
+    throw new Error(`Declaration ${declaration.id} is unclassified or structurally incomplete and cannot authorize RUN.`);
+  }
+  if (!declaration.activating) {
+    throw new Error(`Declaration ${declaration.id} has inactive disposition '${declaration.disposition}' and cannot authorize RUN.`);
+  }
+  const priorSelectionId = selectionMarkerIds(input.decisionIntakeContents).at(-1) ?? null;
+  const snapshotHash = contentHash(input.decisionIntakeContents);
+  const contents = `
+### Declaration selection ${inlineText(input.timestamp, "Selection timestamp")}
+
+<!-- vcg:selection ${declaration.id} -->
+- **Selected declaration ID:** \`${declaration.id}\`
+- **Reviewed disposition:** ${declaration.disposition}
+- **Previous effective selection:** ${priorSelectionId ? `\`${priorSelectionId}\`` : "none"}
+- **Decision Intake snapshot before append:** SHA-256 \`${snapshotHash}\`
+- **Audit:** explicit native Control Plane review; declaration wording remains append-only and unchanged
+`;
+  const proposal = {
+    id: input.proposalId,
+    title: "Select player declaration",
+    summary: `Append a reviewed selection receipt for declaration ${declaration.id} to ${path}.`,
     phase: "propose",
     canonImpact: "candidate-only",
     operations: [{ kind: "append", path, contents }]
@@ -2542,36 +2946,51 @@ function resolveRunSelectionEvidence(input) {
     if (sourcePath !== expectedPath) {
       throw new Error(`Player-declaration evidence must come from the active room Decision Intake: ${expectedPath}`);
     }
-    const declarationIds = declarationMarkerIds(candidate.contents);
-    if (declarationIds.length === 0) {
+    const declarations = parsePlayerDeclarations(candidate.contents);
+    if (declarations.length === 0) {
       if (legacyEvidenceSupplied) {
         throw new Error("RUN generation is blocked until declaration evidence exists in Decision Intake.");
       }
       throw new Error("Player-declaration selection evidence requires an exact standalone vcg:declaration marker.");
     }
-    if (new Set(declarationIds).size !== declarationIds.length) {
-      throw new Error("Player-declaration evidence contains duplicate declaration markers.");
-    }
+    const declarationIds = declarations.map(({ id }) => id);
     const selectionIds = selectionMarkerIds(candidate.contents);
-    if (selectionIds.length > 1) {
-      throw new Error("Player-declaration evidence requires at most one standalone vcg:selection marker.");
+    const unknownSelectionId = selectionIds.find((selectionId) => !declarationIds.includes(selectionId));
+    if (unknownSelectionId) {
+      throw new Error(
+        `The standalone vcg:selection marker names unknown declaration ID '${unknownSelectionId}' in Decision Intake.`
+      );
     }
-    const selectionMarkerId = selectionIds[0] ?? null;
+    const selectionMarkerId = selectionIds.at(-1) ?? null;
     if (declarationIds.length > 1 && !selectionMarkerId) {
       throw new Error(
-        "Multiple player declarations require exactly one explicit standalone vcg:selection marker."
+        "Multiple player declarations require an explicit standalone vcg:selection marker; append a reviewed selection receipt."
       );
     }
     const declarationId = selectionMarkerId ?? declarationIds[0];
-    if (!declarationId || !declarationIds.includes(declarationId)) {
-      throw new Error("The standalone vcg:selection marker must name a declaration marker in the same Decision Intake.");
+    const declaration = declarations.find((candidateDeclaration) => candidateDeclaration.id === declarationId);
+    if (!declaration) {
+      throw new Error("The latest standalone vcg:selection marker must name a declaration in the same Decision Intake.");
+    }
+    if (!declaration.structureValid || !declaration.speaker || !declaration.wording || declaration.disposition === "unclassified") {
+      throw new Error(
+        `Declaration ${declaration.id} is unclassified or structurally incomplete and cannot authorize RUN.`
+      );
+    }
+    if (!declaration.activating) {
+      throw new Error(
+        `Declaration ${declaration.id} has inactive disposition '${declaration.disposition}' and cannot authorize RUN.`
+      );
     }
     return {
       authority: candidate.authority,
       sourcePath,
       sourceContentHash: contentHash(candidate.contents),
-      declarationId,
-      selectionMarkerId
+      declarationId: declaration.id,
+      selectionMarkerId,
+      declarationDisposition: declaration.disposition,
+      declarationSpeaker: declaration.speaker,
+      declarationWording: declaration.wording
     };
   }
   if (sourcePath !== VAULT_PATHS.currentState) {
@@ -2604,9 +3023,11 @@ function runSelectionEvidenceMarkdown(evidence) {
 - **Evidence source:** [[${evidence.sourcePath}]]
 - **Evidence snapshot:** SHA-256 \`${evidence.sourceContentHash}\`
 - **Evidence marker:** \`vcg:declaration ${evidence.declarationId}\`
-` + (evidence.selectionMarkerId ? `- **Selection marker:** \`vcg:selection ${evidence.selectionMarkerId}\`
+` + (evidence.selectionMarkerId ? `- **Latest selection marker:** \`vcg:selection ${evidence.selectionMarkerId}\`
 ` : `- **Selection marker:** not required; the Decision Intake contains exactly one declaration
-`) + `- **Player wording:** copy the reviewed verbatim statement here
+`) + `- **Reviewed disposition:** ${evidence.declarationDisposition}
+- **Speaker / owner:** ${inlineText(evidence.declarationSpeaker, "Declaration speaker")}
+- **Player wording:** ${inlineText(evidence.declarationWording, "Declaration wording")}
 - **Selected lead:** do not infer; derive only from the reviewed declaration
 `;
   }
@@ -2700,10 +3121,3033 @@ ${runSelectionEvidenceMarkdown(selectionEvidence)}- **Current-state facts used:*
   return proposal;
 }
 
+// src/evidence-ledger.ts
+var import_node_crypto2 = require("node:crypto");
+var EVIDENCE_LEDGER_SCHEMA_VERSION = 1;
+var EVIDENCE_TYPES = [
+  "table-fact",
+  "selection",
+  "open-question",
+  "ruling",
+  "integration-failure"
+];
+var AUTHORITY_MODES = [
+  "played-observation",
+  "explicit-human-confirmation",
+  "player-declaration",
+  "dm-selection-live-handoff",
+  "dm-ruling"
+];
+var SELECTION_AUTHORITY_MODES = ["player-declaration", "dm-selection-live-handoff"];
+var REVIEW_STATUSES = ["pending", "approved", "rejected", "conflicted", "stale", "superseded"];
+var EVIDENCE_AUDIENCES = ["dm", "players", "both"];
+var PROPOSAL_CLAIM_CLASSES = ["observed", "confirmed", "inferred-consequence", "operational"];
+var EVIDENCE_LEDGER_LIMITS = {
+  actorCharacters: 160,
+  sessionOrConcernCharacters: 240,
+  pathCharacters: 1024,
+  runtimeOriginCharacters: 256,
+  payloadCharacters: 32768,
+  reasonCharacters: 2048,
+  valueCharacters: 65536,
+  diffCharacters: 131072,
+  operationCharacters: 128,
+  mutationIdCharacters: 256,
+  idsPerRecord: 128,
+  backlinksPerProposal: 512,
+  recordsPerJsonl: 1e5,
+  jsonlBytes: 64 * 1024 * 1024,
+  lineBytes: 512 * 1024,
+  maximumFreshnessMs: 366 * 24 * 60 * 60 * 1e3
+};
+var HASH_PATTERN = /^[0-9a-f]{64}$/u;
+var RECORD_ID_PATTERN = /^vc4-(evidence|review|proposal|receipt|conflict)-[0-9a-f]{24}$/u;
+var SAFE_RUNTIME_ORIGIN_PATTERN = /^[a-z][a-z0-9+.-]*:[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
+var SAFE_OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;
+var MANAGED_ROOTS = /* @__PURE__ */ new Set(["1-Campaign", "2-World", "3-Library", "9-System"]);
+var textEncoder = new TextEncoder();
+function fail(message) {
+  throw new Error(message);
+}
+function isPlainObject(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function canonicalFragment(value, seen) {
+  if (value === null) return "null";
+  if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) fail("Canonical JSON does not permit non-finite numbers.");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) fail("Canonical JSON does not permit cyclic arrays.");
+    seen.add(value);
+    const serialized = `[${value.map((entry) => canonicalFragment(entry, seen)).join(",")}]`;
+    seen.delete(value);
+    return serialized;
+  }
+  if (isPlainObject(value)) {
+    if (seen.has(value)) fail("Canonical JSON does not permit cyclic objects.");
+    seen.add(value);
+    const serialized = `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalFragment(value[key], seen)}`).join(",")}}`;
+    seen.delete(value);
+    return serialized;
+  }
+  fail(`Canonical JSON does not permit values of type ${typeof value}.`);
+}
+function stableCanonicalJson(value) {
+  return canonicalFragment(value, /* @__PURE__ */ new Set());
+}
+function sha256Hex(value) {
+  return (0, import_node_crypto2.createHash)("sha256").update(value, "utf8").digest("hex");
+}
+function canonicalContentHash(value) {
+  return sha256Hex(stableCanonicalJson(value));
+}
+function assertNoUnpairedSurrogates(value, field) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 55296 && code <= 56319) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 56320 && next <= 57343)) fail(`${field} contains an unpaired Unicode surrogate.`);
+      index += 1;
+    } else if (code >= 56320 && code <= 57343) {
+      fail(`${field} contains an unpaired Unicode surrogate.`);
+    }
+  }
+}
+function assertPrintable(value, field, allowLineBreaks) {
+  assertNoUnpairedSurrogates(value, field);
+  const prohibited = allowLineBreaks ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u : /[\u0000-\u001f\u007f]/u;
+  if (prohibited.test(value)) fail(`${field} contains prohibited control characters.`);
+  if (value.includes("\r")) fail(`${field} must use LF rather than CR line endings.`);
+}
+function boundedString(value, field, maximum, options = {}) {
+  if (typeof value !== "string") fail(`${field} must be a string.`);
+  if (value.length > maximum) fail(`${field} exceeds the ${maximum}-character limit.`);
+  assertPrintable(value, field, options.lineBreaks === true);
+  if (options.empty !== true && value.trim().length === 0) fail(`${field} must not be empty.`);
+  return value;
+}
+function normalizedLabel(value, field, maximum) {
+  const input = boundedString(value, field, maximum);
+  const normalized = input.normalize("NFC").trim();
+  if (normalized.length === 0) fail(`${field} must not be empty.`);
+  return normalized;
+}
+function validateNormalizedLabel(value, field, maximum) {
+  const normalized = normalizedLabel(value, field, maximum);
+  if (value !== normalized) fail(`${field} is not in normalized form.`);
+  return normalized;
+}
+function hashString(value, field) {
+  const hash = boundedString(value, field, 64);
+  if (!HASH_PATTERN.test(hash)) fail(`${field} must be a 64-character lowercase SHA-256 hash.`);
+  return hash;
+}
+function canonicalTimestamp(value, field) {
+  const timestamp = boundedString(value, field, 24);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(timestamp)) {
+    fail(`${field} must be a canonical UTC timestamp with millisecond precision.`);
+  }
+  const parsed = new Date(timestamp);
+  if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString() !== timestamp) {
+    fail(`${field} is not a valid canonical UTC timestamp.`);
+  }
+  return timestamp;
+}
+function literal(value, field, values) {
+  if (typeof value !== "string" || !values.includes(value)) {
+    fail(`${field} must be one of: ${values.join(", ")}.`);
+  }
+  return value;
+}
+function objectValue(value, field) {
+  if (!isPlainObject(value)) fail(`${field} must be a plain object.`);
+  return value;
+}
+function exactKeys(value, field, required, optional = []) {
+  const allowed = /* @__PURE__ */ new Set([...required, ...optional]);
+  for (const key of required) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) fail(`${field} is missing required field ${key}.`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) fail(`${field} contains unsupported field ${key}.`);
+  }
+}
+function uniqueSortedStrings(values, field, maximum, validator, allowEmpty = false) {
+  if (!Array.isArray(values)) fail(`${field} must be an array.`);
+  if (!allowEmpty && values.length === 0) fail(`${field} must contain at least one entry.`);
+  if (values.length > maximum) fail(`${field} exceeds the ${maximum}-entry limit.`);
+  const normalized = values.map((entry) => validator(entry));
+  if (new Set(normalized).size !== normalized.length) fail(`${field} must contain unique entries.`);
+  return [...normalized].sort((left, right) => left.localeCompare(right, "en-US"));
+}
+function normalizeLedgerPath(value) {
+  const path = normalizedLabel(value, "source path", EVIDENCE_LEDGER_LIMITS.pathCharacters);
+  if (path.startsWith("/") || path.endsWith("/") || path.includes("\\") || path.includes("//")) {
+    fail("source path must be a normalized vault-relative path using single forward slashes.");
+  }
+  const segments = path.split("/");
+  if (!MANAGED_ROOTS.has(segments[0] ?? "")) fail("source path must remain below one of the four managed roots.");
+  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+    fail("source path contains an unsafe path segment.");
+  }
+  if (segments.some((segment) => segment.toLocaleLowerCase("en-US") === ".obsidian")) {
+    fail("source path cannot target Obsidian configuration state.");
+  }
+  return path;
+}
+function validateLedgerPath(value, field = "source path") {
+  const normalized = normalizeLedgerPath(value);
+  if (value !== normalized) fail(`${field} is not in normalized form.`);
+  return normalized;
+}
+function normalizeRuntimeOrigin(value) {
+  const origin = normalizedLabel(value, "runtime origin", EVIDENCE_LEDGER_LIMITS.runtimeOriginCharacters);
+  if (!SAFE_RUNTIME_ORIGIN_PATTERN.test(origin)) {
+    fail("runtime origin must be a bounded explicit origin such as control-plane:selection-modal.");
+  }
+  return origin;
+}
+function validateRuntimeOrigin(value) {
+  const normalized = normalizeRuntimeOrigin(value);
+  if (value !== normalized) fail("runtime origin is not in normalized form.");
+  return normalized;
+}
+function normalizeSource(value) {
+  const source = objectValue(value, "source");
+  exactKeys(source, "source", [], ["path", "runtimeOrigin"]);
+  const hasPath = Object.prototype.hasOwnProperty.call(source, "path");
+  const hasRuntime = Object.prototype.hasOwnProperty.call(source, "runtimeOrigin");
+  if (hasPath === hasRuntime) fail("source must contain exactly one of path or runtimeOrigin.");
+  return hasPath ? { path: normalizeLedgerPath(source.path) } : { runtimeOrigin: normalizeRuntimeOrigin(source.runtimeOrigin) };
+}
+function validateSource(value) {
+  const source = objectValue(value, "source");
+  exactKeys(source, "source", [], ["path", "runtimeOrigin"]);
+  const hasPath = Object.prototype.hasOwnProperty.call(source, "path");
+  const hasRuntime = Object.prototype.hasOwnProperty.call(source, "runtimeOrigin");
+  if (hasPath === hasRuntime) fail("source must contain exactly one of path or runtimeOrigin.");
+  return hasPath ? { path: validateLedgerPath(source.path) } : { runtimeOrigin: validateRuntimeOrigin(source.runtimeOrigin) };
+}
+function evidenceSourceIdentity(source) {
+  const validated = validateSource(source);
+  return "path" in validated ? `path:${validated.path}` : `runtime:${validated.runtimeOrigin}`;
+}
+function recordId(value, expectedKind) {
+  const id = boundedString(value, "record id", 48);
+  const match = RECORD_ID_PATTERN.exec(id);
+  if (!match) fail("record id must use vc4-<kind>-<24 lowercase hex> format.");
+  if (expectedKind !== void 0 && match[1] !== expectedKind) fail(`record id kind must be ${expectedKind}.`);
+  return id;
+}
+function createRecordId(kind, identityPayload) {
+  return `vc4-${kind}-${canonicalContentHash(identityPayload).slice(0, 24)}`;
+}
+function recordFingerprint(recordWithoutFingerprint) {
+  return canonicalContentHash(recordWithoutFingerprint);
+}
+function evidenceIdentity(record) {
+  return {
+    schemaVersion: record.schemaVersion,
+    recordKind: record.recordKind,
+    evidenceType: record.evidenceType,
+    authorityMode: record.authorityMode,
+    audience: record.audience,
+    actor: record.actor,
+    sessionOrConcern: record.sessionOrConcern,
+    source: record.source,
+    sourceSnapshotHash: record.sourceSnapshotHash,
+    payloadVerbatim: record.payloadVerbatim
+  };
+}
+function reviewDisposition(status) {
+  switch (status) {
+    case "approved":
+      return "accepted";
+    case "rejected":
+      return "rejected";
+    case "conflicted":
+      return "conflict-recorded";
+    case "stale":
+      return "stale";
+    case "superseded":
+      return "superseded";
+  }
+}
+function isSelectionMode(value) {
+  return SELECTION_AUTHORITY_MODES.includes(value);
+}
+function assertEvidenceAuthorityCompatibility(evidenceType, authorityMode) {
+  if (evidenceType === "selection" && !isSelectionMode(authorityMode)) {
+    fail("selection evidence requires player-declaration or dm-selection-live-handoff authority.");
+  }
+  if (evidenceType !== "selection" && isSelectionMode(authorityMode)) {
+    fail("selection authority modes cannot be used for non-selection evidence.");
+  }
+}
+function createEvidenceRecord(input) {
+  const evidenceType = literal(input.evidenceType, "evidenceType", EVIDENCE_TYPES);
+  const authorityMode = literal(input.authorityMode, "authorityMode", AUTHORITY_MODES);
+  assertEvidenceAuthorityCompatibility(evidenceType, authorityMode);
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "evidence",
+    evidenceType,
+    authorityMode,
+    audience: literal(input.audience, "audience", EVIDENCE_AUDIENCES),
+    actor: normalizedLabel(input.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    sessionOrConcern: normalizedLabel(
+      input.sessionOrConcern,
+      "sessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    ),
+    source: normalizeSource(input.source),
+    sourceSnapshotHash: hashString(input.sourceSnapshotHash, "sourceSnapshotHash"),
+    payloadVerbatim: boundedString(
+      input.payloadVerbatim,
+      "payloadVerbatim",
+      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
+      { lineBreaks: true }
+    )
+  };
+  const id = createRecordId("evidence", evidenceIdentity(core));
+  const withoutFingerprint = {
+    ...core,
+    id,
+    captureTimestamp: canonicalTimestamp(input.captureTimestamp, "captureTimestamp"),
+    disposition: "pending",
+    reviewStatus: "pending"
+  };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateEvidenceRecord(value) {
+  const object = objectValue(value, "evidence record");
+  exactKeys(object, "evidence record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "evidenceType",
+    "authorityMode",
+    "audience",
+    "actor",
+    "sessionOrConcern",
+    "source",
+    "sourceSnapshotHash",
+    "payloadVerbatim",
+    "captureTimestamp",
+    "disposition",
+    "reviewStatus",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("evidence record schemaVersion must be 1.");
+  if (object.recordKind !== "evidence") fail("evidence record recordKind must be evidence.");
+  const evidenceType = literal(object.evidenceType, "evidenceType", EVIDENCE_TYPES);
+  const authorityMode = literal(object.authorityMode, "authorityMode", AUTHORITY_MODES);
+  assertEvidenceAuthorityCompatibility(evidenceType, authorityMode);
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "evidence",
+    id: recordId(object.id, "evidence"),
+    evidenceType,
+    authorityMode,
+    audience: literal(object.audience, "audience", EVIDENCE_AUDIENCES),
+    actor: validateNormalizedLabel(object.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    sessionOrConcern: validateNormalizedLabel(
+      object.sessionOrConcern,
+      "sessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    ),
+    source: validateSource(object.source),
+    sourceSnapshotHash: hashString(object.sourceSnapshotHash, "sourceSnapshotHash"),
+    payloadVerbatim: boundedString(
+      object.payloadVerbatim,
+      "payloadVerbatim",
+      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
+      { lineBreaks: true }
+    ),
+    captureTimestamp: canonicalTimestamp(object.captureTimestamp, "captureTimestamp"),
+    disposition: literal(object.disposition, "disposition", ["pending"]),
+    reviewStatus: literal(object.reviewStatus, "reviewStatus", ["pending"]),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const expectedId = createRecordId("evidence", evidenceIdentity(record));
+  if (record.id !== expectedId) fail("evidence record id does not match its canonical identity payload.");
+  const { fingerprint: _fingerprint, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("evidence record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function acceptedSelectionFromEvidenceUnchecked(evidence) {
+  if (evidence.evidenceType !== "selection" || !isSelectionMode(evidence.authorityMode)) {
+    fail("Only selection evidence can produce an accepted selection snapshot.");
+  }
+  return {
+    evidenceId: evidence.id,
+    authorityMode: evidence.authorityMode,
+    audience: evidence.audience,
+    actor: evidence.actor,
+    source: evidence.source,
+    sessionOrConcern: evidence.sessionOrConcern,
+    payloadVerbatim: evidence.payloadVerbatim,
+    captureTimestamp: evidence.captureTimestamp,
+    sourceSnapshotHash: evidence.sourceSnapshotHash,
+    disposition: "accepted",
+    reviewStatus: "approved",
+    evidenceFingerprint: evidence.fingerprint
+  };
+}
+function validateAcceptedSelection(value) {
+  const object = objectValue(value, "accepted selection snapshot");
+  exactKeys(object, "accepted selection snapshot", [
+    "evidenceId",
+    "authorityMode",
+    "audience",
+    "actor",
+    "source",
+    "sessionOrConcern",
+    "payloadVerbatim",
+    "captureTimestamp",
+    "sourceSnapshotHash",
+    "disposition",
+    "reviewStatus",
+    "evidenceFingerprint"
+  ]);
+  return {
+    evidenceId: recordId(object.evidenceId, "evidence"),
+    authorityMode: literal(object.authorityMode, "accepted selection authorityMode", SELECTION_AUTHORITY_MODES),
+    audience: literal(object.audience, "accepted selection audience", EVIDENCE_AUDIENCES),
+    actor: validateNormalizedLabel(object.actor, "accepted selection actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    source: validateSource(object.source),
+    sessionOrConcern: validateNormalizedLabel(
+      object.sessionOrConcern,
+      "accepted selection sessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    ),
+    payloadVerbatim: boundedString(
+      object.payloadVerbatim,
+      "accepted selection payloadVerbatim",
+      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
+      { lineBreaks: true }
+    ),
+    captureTimestamp: canonicalTimestamp(object.captureTimestamp, "accepted selection captureTimestamp"),
+    sourceSnapshotHash: hashString(object.sourceSnapshotHash, "accepted selection sourceSnapshotHash"),
+    disposition: literal(object.disposition, "accepted selection disposition", ["accepted"]),
+    reviewStatus: literal(object.reviewStatus, "accepted selection reviewStatus", ["approved"]),
+    evidenceFingerprint: hashString(object.evidenceFingerprint, "accepted selection evidenceFingerprint")
+  };
+}
+function reviewSetHash(reviews) {
+  const validated = reviews.map((review) => validateEvidenceReviewRecord(review));
+  return canonicalContentHash(validated.map(({ id, fingerprint }) => ({ id, fingerprint })));
+}
+function createEvidenceReviewPreview(evidenceValue, currentSourceSnapshotHashValue, priorReviews) {
+  const evidence = validateEvidenceRecord(evidenceValue);
+  const currentSourceSnapshotHash = hashString(currentSourceSnapshotHashValue, "currentSourceSnapshotHash");
+  if (currentSourceSnapshotHash !== evidence.sourceSnapshotHash) {
+    fail("Source changed before review preview; capture fresh evidence before reviewing.");
+  }
+  return {
+    evidenceId: evidence.id,
+    evidenceFingerprint: evidence.fingerprint,
+    sourceSnapshotHash: currentSourceSnapshotHash,
+    priorReviewSetHash: reviewSetHash(priorReviews)
+  };
+}
+function createEvidenceReviewRecord(input) {
+  const evidence = validateEvidenceRecord(input.evidence);
+  const reviewStatus = literal(input.reviewStatus, "reviewStatus", REVIEW_STATUSES.filter((status) => status !== "pending"));
+  const currentSourceSnapshotHash = hashString(input.currentSourceSnapshotHash, "currentSourceSnapshotHash");
+  const currentReviewSetHash = reviewSetHash(input.priorReviews);
+  if (input.preview.evidenceId !== evidence.id || input.preview.evidenceFingerprint !== evidence.fingerprint) {
+    fail("Evidence changed after review preview; reopen the review.");
+  }
+  if (input.preview.sourceSnapshotHash !== evidence.sourceSnapshotHash || currentSourceSnapshotHash !== input.preview.sourceSnapshotHash) {
+    fail("Source changed after review preview; capture fresh evidence and reopen the review.");
+  }
+  if (input.preview.priorReviewSetHash !== currentReviewSetHash) {
+    fail("Review set changed after review preview; reopen the review.");
+  }
+  const acceptedSelection = reviewStatus === "approved" && evidence.evidenceType === "selection" ? acceptedSelectionFromEvidenceUnchecked(evidence) : null;
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "review",
+    evidenceId: evidence.id,
+    evidenceFingerprint: evidence.fingerprint,
+    reviewStatus,
+    disposition: reviewDisposition(reviewStatus),
+    reviewer: normalizedLabel(input.reviewer, "reviewer", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    sourceSnapshotHashAtReview: currentSourceSnapshotHash,
+    priorReviewSetHash: currentReviewSetHash,
+    reason: normalizedLabel(input.reason, "reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    acceptedSelection
+  };
+  const identity = { ...core };
+  const id = createRecordId("review", identity);
+  const withoutFingerprint = {
+    ...core,
+    id,
+    reviewedAt: canonicalTimestamp(input.reviewedAt, "reviewedAt")
+  };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateEvidenceReviewRecord(value) {
+  const object = objectValue(value, "review record");
+  exactKeys(object, "review record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "evidenceId",
+    "evidenceFingerprint",
+    "reviewStatus",
+    "disposition",
+    "reviewer",
+    "reviewedAt",
+    "sourceSnapshotHashAtReview",
+    "priorReviewSetHash",
+    "reason",
+    "acceptedSelection",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("review record schemaVersion must be 1.");
+  if (object.recordKind !== "review") fail("review record recordKind must be review.");
+  const reviewStatus = literal(
+    object.reviewStatus,
+    "reviewStatus",
+    REVIEW_STATUSES.filter((status) => status !== "pending")
+  );
+  const disposition = literal(object.disposition, "review disposition", [
+    "accepted",
+    "rejected",
+    "conflict-recorded",
+    "stale",
+    "superseded"
+  ]);
+  if (disposition !== reviewDisposition(reviewStatus)) fail("review disposition does not match reviewStatus.");
+  const acceptedSelection = object.acceptedSelection === null ? null : validateAcceptedSelection(object.acceptedSelection);
+  if (reviewStatus !== "approved" && acceptedSelection !== null) {
+    fail("Only an approved selection review may contain an accepted selection snapshot.");
+  }
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "review",
+    id: recordId(object.id, "review"),
+    evidenceId: recordId(object.evidenceId, "evidence"),
+    evidenceFingerprint: hashString(object.evidenceFingerprint, "evidenceFingerprint"),
+    reviewStatus,
+    disposition,
+    reviewer: validateNormalizedLabel(object.reviewer, "reviewer", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    reviewedAt: canonicalTimestamp(object.reviewedAt, "reviewedAt"),
+    sourceSnapshotHashAtReview: hashString(object.sourceSnapshotHashAtReview, "sourceSnapshotHashAtReview"),
+    priorReviewSetHash: hashString(object.priorReviewSetHash, "priorReviewSetHash"),
+    reason: validateNormalizedLabel(object.reason, "reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    acceptedSelection,
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const { id: _id, reviewedAt: _reviewedAt, fingerprint: _fingerprint, ...identity } = record;
+  const expectedId = createRecordId("review", identity);
+  if (record.id !== expectedId) fail("review record id does not match its canonical identity payload.");
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("review record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function evidenceIdValue(value) {
+  return recordId(value, "evidence");
+}
+function createCanonProposalRecord(input) {
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "proposal",
+    evidenceIds: uniqueSortedStrings(
+      input.evidenceIds,
+      "evidenceIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      evidenceIdValue
+    ),
+    targetPath: normalizeLedgerPath(input.targetPath),
+    targetVersionHash: hashString(input.targetVersionHash, "targetVersionHash"),
+    currentValue: boundedString(input.currentValue, "currentValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    proposedValue: boundedString(input.proposedValue, "proposedValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    exactDiff: boundedString(input.exactDiff, "exactDiff", EVIDENCE_LEDGER_LIMITS.diffCharacters, {
+      lineBreaks: true
+    }),
+    affectedBacklinks: uniqueSortedStrings(
+      input.affectedBacklinks,
+      "affectedBacklinks",
+      EVIDENCE_LEDGER_LIMITS.backlinksPerProposal,
+      (value) => normalizeLedgerPath(value),
+      true
+    ),
+    claimClass: literal(input.claimClass, "claimClass", PROPOSAL_CLAIM_CLASSES),
+    reviewStatus: "pending"
+  };
+  const id = createRecordId("proposal", core);
+  const withoutFingerprint = { ...core, id, createdAt: canonicalTimestamp(input.createdAt, "createdAt") };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateCanonProposalRecord(value) {
+  const object = objectValue(value, "proposal record");
+  exactKeys(object, "proposal record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "evidenceIds",
+    "targetPath",
+    "targetVersionHash",
+    "currentValue",
+    "proposedValue",
+    "exactDiff",
+    "affectedBacklinks",
+    "claimClass",
+    "reviewStatus",
+    "createdAt",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("proposal record schemaVersion must be 1.");
+  if (object.recordKind !== "proposal") fail("proposal record recordKind must be proposal.");
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "proposal",
+    id: recordId(object.id, "proposal"),
+    evidenceIds: uniqueSortedStrings(
+      object.evidenceIds,
+      "evidenceIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      evidenceIdValue
+    ),
+    targetPath: validateLedgerPath(object.targetPath, "targetPath"),
+    targetVersionHash: hashString(object.targetVersionHash, "targetVersionHash"),
+    currentValue: boundedString(object.currentValue, "currentValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    proposedValue: boundedString(object.proposedValue, "proposedValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    exactDiff: boundedString(object.exactDiff, "exactDiff", EVIDENCE_LEDGER_LIMITS.diffCharacters, {
+      lineBreaks: true
+    }),
+    affectedBacklinks: uniqueSortedStrings(
+      object.affectedBacklinks,
+      "affectedBacklinks",
+      EVIDENCE_LEDGER_LIMITS.backlinksPerProposal,
+      (entry) => validateLedgerPath(entry, "affected backlink"),
+      true
+    ),
+    claimClass: literal(object.claimClass, "claimClass", PROPOSAL_CLAIM_CLASSES),
+    reviewStatus: literal(object.reviewStatus, "proposal reviewStatus", ["pending"]),
+    createdAt: canonicalTimestamp(object.createdAt, "createdAt"),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const { id: _id, createdAt: _createdAt, fingerprint: _fingerprint, ...identity } = record;
+  if (record.id !== createRecordId("proposal", identity)) {
+    fail("proposal record id does not match its canonical identity payload.");
+  }
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("proposal record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function subjectIdValue(value) {
+  const id = boundedString(value, "subject id", 256);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(id)) fail("subject id contains unsupported characters.");
+  return id;
+}
+function createMutationReceiptRecord(input) {
+  const operation = normalizedLabel(input.operation, "operation", EVIDENCE_LEDGER_LIMITS.operationCharacters);
+  if (!SAFE_OPERATION_PATTERN.test(operation)) fail("operation must be a lowercase stable operation identifier.");
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "receipt",
+    operation,
+    mutationId: subjectIdValue(
+      boundedString(input.mutationId, "mutationId", EVIDENCE_LEDGER_LIMITS.mutationIdCharacters)
+    ),
+    subjectIds: uniqueSortedStrings(
+      input.subjectIds,
+      "subjectIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      subjectIdValue
+    ),
+    actor: normalizedLabel(input.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    outcome: "success",
+    resultHash: hashString(input.resultHash, "resultHash")
+  };
+  const id = createRecordId("receipt", core);
+  const withoutFingerprint = { ...core, id, timestamp: canonicalTimestamp(input.timestamp, "timestamp") };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateMutationReceiptRecord(value) {
+  const object = objectValue(value, "receipt record");
+  exactKeys(object, "receipt record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "operation",
+    "mutationId",
+    "subjectIds",
+    "actor",
+    "timestamp",
+    "outcome",
+    "resultHash",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("receipt record schemaVersion must be 1.");
+  if (object.recordKind !== "receipt") fail("receipt record recordKind must be receipt.");
+  const operation = validateNormalizedLabel(
+    object.operation,
+    "operation",
+    EVIDENCE_LEDGER_LIMITS.operationCharacters
+  );
+  if (!SAFE_OPERATION_PATTERN.test(operation)) fail("operation must be a lowercase stable operation identifier.");
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "receipt",
+    id: recordId(object.id, "receipt"),
+    operation,
+    mutationId: subjectIdValue(object.mutationId),
+    subjectIds: uniqueSortedStrings(
+      object.subjectIds,
+      "subjectIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      subjectIdValue
+    ),
+    actor: validateNormalizedLabel(object.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    timestamp: canonicalTimestamp(object.timestamp, "timestamp"),
+    outcome: literal(object.outcome, "receipt outcome", ["success"]),
+    resultHash: hashString(object.resultHash, "resultHash"),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const { id: _id, timestamp: _timestamp, fingerprint: _fingerprint, ...identity } = record;
+  if (record.id !== createRecordId("receipt", identity)) {
+    fail("receipt record id does not match its canonical identity payload.");
+  }
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("receipt record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function externalClaimIdentity(record) {
+  if (record.recordKind === "evidence" && record.evidenceType === "selection") {
+    return `selection:${record.sessionOrConcern}`;
+  }
+  if (record.recordKind === "proposal") {
+    return `proposal:${record.targetPath}:${record.evidenceIds.join(",")}`;
+  }
+  if (record.recordKind === "review") return `review:${record.evidenceId}:${record.reviewer}`;
+  if (record.recordKind === "receipt") return `receipt:${record.operation}:${record.mutationId}`;
+  return `${record.recordKind}:${record.id}`;
+}
+function createLedgerConflictRecord(input) {
+  const existing = validateLedgerRecord(input.existing);
+  const candidate = validateLedgerRecord(input.candidate);
+  if (candidate.recordKind === "conflict") fail("A conflict record cannot embed another conflict as its candidate.");
+  const existingIdentity = externalClaimIdentity(existing);
+  if (existingIdentity !== externalClaimIdentity(candidate)) {
+    fail("A conflict record requires records that claim the same external identity.");
+  }
+  if (existing.id === candidate.id) fail("Identical record IDs are idempotent duplicates, not conflicts.");
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "conflict",
+    conflictType: "external-identity",
+    externalIdentityHash: sha256Hex(existingIdentity),
+    existingRecordId: existing.id,
+    candidateRecordId: candidate.id,
+    existingFingerprint: existing.fingerprint,
+    candidateFingerprint: candidate.fingerprint,
+    candidateRecord: candidate,
+    reason: normalizedLabel(input.reason, "conflict reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    disposition: "blocked",
+    reviewStatus: "conflicted"
+  };
+  const id = createRecordId("conflict", core);
+  const withoutFingerprint = { ...core, id, detectedAt: canonicalTimestamp(input.detectedAt, "detectedAt") };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateLedgerConflictRecord(value) {
+  const object = objectValue(value, "conflict record");
+  exactKeys(object, "conflict record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "conflictType",
+    "externalIdentityHash",
+    "existingRecordId",
+    "candidateRecordId",
+    "existingFingerprint",
+    "candidateFingerprint",
+    "candidateRecord",
+    "reason",
+    "detectedAt",
+    "disposition",
+    "reviewStatus",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("conflict record schemaVersion must be 1.");
+  if (object.recordKind !== "conflict") fail("conflict record recordKind must be conflict.");
+  const candidateObject = objectValue(object.candidateRecord, "conflict candidate record");
+  let candidateRecord;
+  switch (candidateObject.recordKind) {
+    case "evidence":
+      candidateRecord = validateEvidenceRecord(candidateObject);
+      break;
+    case "review":
+      candidateRecord = validateEvidenceReviewRecord(candidateObject);
+      break;
+    case "proposal":
+      candidateRecord = validateCanonProposalRecord(candidateObject);
+      break;
+    case "receipt":
+      candidateRecord = validateMutationReceiptRecord(candidateObject);
+      break;
+    default:
+      fail("conflict candidate record must be evidence, review, proposal, or receipt.");
+  }
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "conflict",
+    id: recordId(object.id, "conflict"),
+    conflictType: literal(object.conflictType, "conflictType", ["external-identity"]),
+    externalIdentityHash: hashString(object.externalIdentityHash, "externalIdentityHash"),
+    existingRecordId: recordId(object.existingRecordId),
+    candidateRecordId: recordId(object.candidateRecordId),
+    existingFingerprint: hashString(object.existingFingerprint, "existingFingerprint"),
+    candidateFingerprint: hashString(object.candidateFingerprint, "candidateFingerprint"),
+    candidateRecord,
+    reason: validateNormalizedLabel(object.reason, "conflict reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    detectedAt: canonicalTimestamp(object.detectedAt, "detectedAt"),
+    disposition: literal(object.disposition, "conflict disposition", ["blocked"]),
+    reviewStatus: literal(object.reviewStatus, "conflict reviewStatus", ["conflicted"]),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  if (record.candidateRecordId !== candidateRecord.id || record.candidateFingerprint !== candidateRecord.fingerprint) {
+    fail("conflict candidate ID or fingerprint does not match the embedded candidate record.");
+  }
+  if (record.externalIdentityHash !== sha256Hex(externalClaimIdentity(candidateRecord))) {
+    fail("conflict external identity does not match the embedded candidate record.");
+  }
+  const { id: _id, detectedAt: _detectedAt, fingerprint: _fingerprint, ...identity } = record;
+  if (record.id !== createRecordId("conflict", identity)) {
+    fail("conflict record id does not match its canonical identity payload.");
+  }
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("conflict record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function validateLedgerRecord(value) {
+  const object = objectValue(value, "ledger record");
+  switch (object.recordKind) {
+    case "evidence":
+      return validateEvidenceRecord(object);
+    case "review":
+      return validateEvidenceReviewRecord(object);
+    case "proposal":
+      return validateCanonProposalRecord(object);
+    case "receipt":
+      return validateMutationReceiptRecord(object);
+    case "conflict":
+      return validateLedgerConflictRecord(object);
+    default:
+      fail("ledger record has an unsupported recordKind.");
+  }
+}
+function serializeLedgerRecord(recordValue) {
+  const line = `${stableCanonicalJson(validateLedgerRecord(recordValue))}
+`;
+  if (textEncoder.encode(line).byteLength > EVIDENCE_LEDGER_LIMITS.lineBytes) {
+    fail(`serialized ledger record exceeds the ${EVIDENCE_LEDGER_LIMITS.lineBytes}-byte line limit.`);
+  }
+  return line;
+}
+function parseLedgerJsonl(value, options = {}) {
+  if (typeof value !== "string") fail("ledger JSONL must be a string.");
+  if (textEncoder.encode(value).byteLength > EVIDENCE_LEDGER_LIMITS.jsonlBytes) {
+    fail(`ledger JSONL exceeds the ${EVIDENCE_LEDGER_LIMITS.jsonlBytes}-byte limit.`);
+  }
+  if (value.length === 0) return [];
+  if (value.includes("\r")) fail("ledger JSONL must use LF line endings.");
+  if (!value.endsWith("\n")) fail("ledger JSONL must terminate every record with LF.");
+  const lines = value.slice(0, -1).split("\n");
+  if (lines.length > EVIDENCE_LEDGER_LIMITS.recordsPerJsonl) {
+    fail(`ledger JSONL exceeds the ${EVIDENCE_LEDGER_LIMITS.recordsPerJsonl}-record limit.`);
+  }
+  const allowed = options.allowedRecordKinds === void 0 ? null : new Set(options.allowedRecordKinds);
+  return lines.map((line, index) => {
+    const lineNumber = index + 1;
+    if (line.length === 0) fail(`ledger JSONL line ${lineNumber} is blank.`);
+    if (textEncoder.encode(line).byteLength > EVIDENCE_LEDGER_LIMITS.lineBytes) {
+      fail(`ledger JSONL line ${lineNumber} exceeds the ${EVIDENCE_LEDGER_LIMITS.lineBytes}-byte limit.`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      fail(`ledger JSONL line ${lineNumber} is malformed JSON: ${detail}`);
+    }
+    try {
+      const record = validateLedgerRecord(parsed);
+      if (allowed !== null && !allowed.has(record.recordKind)) {
+        fail(`recordKind ${record.recordKind} is not allowed in this ledger.`);
+      }
+      if (line !== stableCanonicalJson(record)) fail("record is not encoded as canonical JSON.");
+      return record;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      fail(`ledger JSONL line ${lineNumber} is invalid: ${detail}`);
+    }
+  });
+}
+function planLedgerAppend(existingValues, candidateValue, conflictDetectedAt) {
+  const existingRecords = existingValues.map((record) => validateLedgerRecord(record));
+  const candidate = validateLedgerRecord(candidateValue);
+  const duplicate = existingRecords.find((record) => record.id === candidate.id);
+  if (duplicate !== void 0) {
+    return { status: "duplicate", candidate, existing: duplicate, recordsToAppend: [], serializedAppend: "" };
+  }
+  const candidateIdentity = externalClaimIdentity(candidate);
+  const conflictWith = existingRecords.find(
+    (record) => record.recordKind !== "conflict" && externalClaimIdentity(record) === candidateIdentity
+  );
+  if (conflictWith !== void 0) {
+    const conflict = createLedgerConflictRecord({
+      existing: conflictWith,
+      candidate,
+      reason: `Candidate ${candidate.id} conflicts with ${conflictWith.id} for the same external identity.`,
+      detectedAt: conflictDetectedAt
+    });
+    return {
+      status: "conflict",
+      candidate,
+      existing: conflictWith,
+      conflict,
+      recordsToAppend: [conflict],
+      serializedAppend: serializeLedgerRecord(conflict)
+    };
+  }
+  return {
+    status: "append",
+    candidate,
+    recordsToAppend: [candidate],
+    serializedAppend: serializeLedgerRecord(candidate)
+  };
+}
+function blocked(code, message, evidence = [], reviews = []) {
+  return {
+    ok: false,
+    code,
+    message,
+    evidenceIds: evidence.map(({ id }) => id),
+    reviewIds: reviews.map(({ id }) => id)
+  };
+}
+function duplicateId(records) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const record of records) {
+    if (seen.has(record.id)) return record.id;
+    seen.add(record.id);
+  }
+  return null;
+}
+function validateFreshnessLimit(value, field) {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > EVIDENCE_LEDGER_LIMITS.maximumFreshnessMs) {
+    fail(`${field} must be a positive integer no greater than ${EVIDENCE_LEDGER_LIMITS.maximumFreshnessMs}.`);
+  }
+  return value;
+}
+function timestampIsFresh(timestamp, now, maximumAgeMs) {
+  const age = Date.parse(now) - Date.parse(timestamp);
+  return age >= 0 && age <= maximumAgeMs;
+}
+function normalizedOriginRule(ruleValue, field) {
+  const rule = objectValue(ruleValue, field);
+  exactKeys(rule, field, ["pathPrefixes", "runtimeOrigins", "actors"]);
+  if (!Array.isArray(rule.pathPrefixes) || rule.pathPrefixes.length > 64) {
+    fail(`${field}.pathPrefixes must be an array with at most 64 entries.`);
+  }
+  if (!Array.isArray(rule.runtimeOrigins) || rule.runtimeOrigins.length > 64) {
+    fail(`${field}.runtimeOrigins must be an array with at most 64 entries.`);
+  }
+  if (!Array.isArray(rule.actors) || rule.actors.length > 64) {
+    fail(`${field}.actors must be an array with at most 64 entries.`);
+  }
+  const pathPrefixes = rule.pathPrefixes.map((path) => normalizeLedgerPath(path));
+  const runtimeOrigins = rule.runtimeOrigins.map((origin) => normalizeRuntimeOrigin(origin));
+  const actors = rule.actors.map(
+    (actor) => normalizedLabel(actor, `${field}.actor`, EVIDENCE_LEDGER_LIMITS.actorCharacters)
+  );
+  if (new Set(pathPrefixes).size !== pathPrefixes.length || new Set(runtimeOrigins).size !== runtimeOrigins.length) {
+    fail(`${field} contains duplicate trusted origins.`);
+  }
+  if (new Set(actors).size !== actors.length) fail(`${field} contains duplicate actors.`);
+  return { pathPrefixes, runtimeOrigins, actors };
+}
+function sourceMatchesRule(source, actor, rule) {
+  if (!rule.actors.includes(actor)) return false;
+  if (source.path !== void 0) {
+    const path = source.path;
+    return rule.pathPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+  }
+  return rule.runtimeOrigins.includes(source.runtimeOrigin);
+}
+function currentSourceHash(hashes, source) {
+  const identity = evidenceSourceIdentity(source);
+  if (!Object.prototype.hasOwnProperty.call(hashes, identity)) return { status: "missing" };
+  return { status: "present", hash: hashString(hashes[identity], `current source hash for ${identity}`) };
+}
+function resolveFreshApprovedSelection(input) {
+  let evidenceRecords;
+  let reviewRecords;
+  let conflictRecords;
+  let session;
+  let now;
+  let maxEvidenceAgeMs;
+  let maxReviewAgeMs;
+  let originRules;
+  try {
+    evidenceRecords = input.evidenceRecords.map((record) => validateEvidenceRecord(record));
+    reviewRecords = input.reviewRecords.map((record) => validateEvidenceReviewRecord(record));
+    conflictRecords = (input.conflictRecords ?? []).map((record) => validateLedgerConflictRecord(record));
+    session = normalizedLabel(
+      input.expectedSessionOrConcern,
+      "expectedSessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    );
+    now = canonicalTimestamp(input.now, "now");
+    maxEvidenceAgeMs = validateFreshnessLimit(input.maxEvidenceAgeMs, "maxEvidenceAgeMs");
+    maxReviewAgeMs = validateFreshnessLimit(input.maxReviewAgeMs, "maxReviewAgeMs");
+    originRules = {
+      "player-declaration": normalizedOriginRule(
+        input.originPolicy["player-declaration"],
+        "originPolicy.player-declaration"
+      ),
+      "dm-selection-live-handoff": normalizedOriginRule(
+        input.originPolicy["dm-selection-live-handoff"],
+        "originPolicy.dm-selection-live-handoff"
+      )
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return blocked("malformed", `Selection evidence is malformed: ${detail}`);
+  }
+  const selections = evidenceRecords.filter(
+    (record) => record.evidenceType === "selection" && record.sessionOrConcern === session
+  );
+  if (selections.length === 0) {
+    return blocked("missing", `No selection evidence exists for ${session}; capture and review an explicit selection.`);
+  }
+  const repeatedEvidenceId = duplicateId(selections);
+  if (repeatedEvidenceId !== null) {
+    return blocked(
+      "duplicate",
+      `Selection evidence ${repeatedEvidenceId} appears more than once; remove or reconcile the duplicated ledger line.`,
+      selections
+    );
+  }
+  const modes = new Set(selections.map(({ authorityMode }) => authorityMode));
+  if (modes.size > 1) {
+    return blocked(
+      "mixed-mode",
+      `Selection evidence for ${session} mixes player-declaration and dm-selection-live-handoff authority; reconcile to one mode.`,
+      selections
+    );
+  }
+  for (const selection2 of selections) {
+    if (!isSelectionMode(selection2.authorityMode)) {
+      return blocked("malformed", `Selection ${selection2.id} has an unsupported authority mode.`, selections);
+    }
+    if (!sourceMatchesRule(selection2.source, selection2.actor, originRules[selection2.authorityMode])) {
+      return blocked(
+        "spoofed-origin",
+        `Selection ${selection2.id} does not match the allowlisted origin and actor for ${selection2.authorityMode}.`,
+        selections
+      );
+    }
+  }
+  const selectionClaimHashes = new Set(selections.map((selection2) => sha256Hex(externalClaimIdentity(selection2))));
+  const relevantConflicts = conflictRecords.filter((conflict) => selectionClaimHashes.has(conflict.externalIdentityHash));
+  if (relevantConflicts.length > 0) {
+    return blocked(
+      "conflict",
+      `Selection evidence for ${session} has an unresolved external-identity conflict; review the conflict record.`,
+      selections
+    );
+  }
+  if (selections.length > 1) {
+    return blocked(
+      "contradictory",
+      `More than one distinct ${[...modes][0] ?? "selection"} claim exists for ${session}; reconcile the contradictory evidence.`,
+      selections
+    );
+  }
+  const selection = selections[0];
+  if (selection === void 0) return blocked("missing", `No selection evidence exists for ${session}.`);
+  if (!timestampIsFresh(selection.captureTimestamp, now, maxEvidenceAgeMs)) {
+    return blocked(
+      "stale",
+      `Selection ${selection.id} is outside the configured evidence freshness window; capture or reconfirm it.`,
+      selections
+    );
+  }
+  const selectionReviews = reviewRecords.filter(({ evidenceId }) => evidenceId === selection.id);
+  const repeatedReviewId = duplicateId(selectionReviews);
+  if (repeatedReviewId !== null) {
+    return blocked(
+      "duplicate",
+      `Selection review ${repeatedReviewId} appears more than once; reconcile the duplicated ledger line.`,
+      selections,
+      selectionReviews
+    );
+  }
+  for (let index = 0; index < reviewRecords.length; index += 1) {
+    const review2 = reviewRecords[index];
+    if (review2 === void 0) continue;
+    const precedingHash = reviewSetHash(reviewRecords.slice(0, index));
+    if (review2.priorReviewSetHash !== precedingHash) {
+      return blocked(
+        "changed-after-review",
+        `Review ${review2.id} was committed against a different prior review set; reopen the review queue.`,
+        selections,
+        reviewRecords
+      );
+    }
+  }
+  if (selectionReviews.length === 0) {
+    return blocked(
+      "missing",
+      `Selection ${selection.id} is pending review; approve exactly one fresh selection before preparing a RUN.`,
+      selections
+    );
+  }
+  if (selectionReviews.length > 1) {
+    return blocked(
+      "changed-after-review",
+      `Selection ${selection.id} has multiple immutable review decisions; append an explicit reconciliation before use.`,
+      selections,
+      selectionReviews
+    );
+  }
+  const review = selectionReviews[0];
+  if (review === void 0 || review.reviewStatus !== "approved" || review.acceptedSelection === null) {
+    return blocked(
+      "missing",
+      `Selection ${selection.id} does not have one approved review; reopen the review queue.`,
+      selections,
+      selectionReviews
+    );
+  }
+  if (!timestampIsFresh(review.reviewedAt, now, maxReviewAgeMs)) {
+    return blocked(
+      "stale",
+      `Selection review ${review.id} is outside the configured review freshness window; re-review it.`,
+      selections,
+      selectionReviews
+    );
+  }
+  if (review.evidenceFingerprint !== selection.fingerprint || review.sourceSnapshotHashAtReview !== selection.sourceSnapshotHash || stableCanonicalJson(review.acceptedSelection) !== stableCanonicalJson(acceptedSelectionFromEvidenceUnchecked(selection))) {
+    return blocked(
+      "changed-after-review",
+      `Selection ${selection.id} no longer matches its accepted review snapshot; reopen the review.`,
+      selections,
+      selectionReviews
+    );
+  }
+  let sourceHash;
+  try {
+    sourceHash = currentSourceHash(input.currentSourceSnapshotHashes, selection.source);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return blocked("malformed", `Current source hash is malformed: ${detail}`, selections, selectionReviews);
+  }
+  if (sourceHash.status === "missing") {
+    return blocked(
+      "stale",
+      `Current bytes for ${evidenceSourceIdentity(selection.source)} were not supplied; freshness cannot be proven.`,
+      selections,
+      selectionReviews
+    );
+  }
+  if (sourceHash.hash !== selection.sourceSnapshotHash || sourceHash.hash !== review.sourceSnapshotHashAtReview) {
+    return blocked(
+      "changed-source",
+      `Source bytes for selection ${selection.id} changed after capture or review; recapture and re-review.`,
+      selections,
+      selectionReviews
+    );
+  }
+  return { ok: true, evidence: selection, review, acceptedSelection: review.acceptedSelection };
+}
+
+// src/session-lifecycle.ts
+var import_node_crypto3 = require("node:crypto");
+var SESSION_PHASES = [
+  "idle",
+  "selected",
+  "preflight",
+  "ready",
+  "live",
+  "paused",
+  "closeout",
+  "reviewed",
+  "closed"
+];
+var LEGAL_SESSION_TRANSITIONS = {
+  idle: ["selected"],
+  selected: ["preflight"],
+  preflight: ["ready"],
+  ready: ["live"],
+  live: ["paused", "closeout"],
+  paused: ["live", "closeout"],
+  closeout: ["reviewed"],
+  reviewed: ["closed"],
+  closed: []
+};
+var LIFECYCLE_GENESIS_HASH = "0".repeat(64);
+var SHA256_PATTERN = /^[0-9a-f]{64}$/;
+var SAFE_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/;
+var CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/;
+var LifecycleCoreError = class extends Error {
+  constructor(code, message, line) {
+    super(message);
+    this.code = code;
+    this.line = line;
+    this.name = "LifecycleCoreError";
+  }
+};
+function sha256(value) {
+  return (0, import_node_crypto3.createHash)("sha256").update(value, "utf8").digest("hex");
+}
+function isPlainRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function compareText2(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+function canonicalJson(value) {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new TypeError("Canonical JSON cannot contain a non-finite number.");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  if (isPlainRecord(value)) {
+    const fields = Object.keys(value).sort(compareText2).map((key) => {
+      const field = value[key];
+      if (field === void 0) throw new TypeError(`Canonical JSON field ${key} cannot be undefined.`);
+      return `${JSON.stringify(key)}:${canonicalJson(field)}`;
+    });
+    return `{${fields.join(",")}}`;
+  }
+  throw new TypeError("Canonical JSON accepts only JSON-compatible values.");
+}
+function normalizedText(value, label, maximumLength = 512) {
+  if (typeof value !== "string") throw new TypeError(`${label} must be a string.`);
+  const normalized = value.trim();
+  if (!normalized) throw new TypeError(`${label} cannot be empty.`);
+  if (normalized !== value) throw new TypeError(`${label} cannot have leading or trailing whitespace.`);
+  if (normalized.length > maximumLength) throw new TypeError(`${label} exceeds ${maximumLength} characters.`);
+  if (CONTROL_CHARACTER_PATTERN.test(normalized)) throw new TypeError(`${label} cannot contain control characters.`);
+  return normalized;
+}
+function normalizedIdentifier(value, label) {
+  const normalized = normalizedText(value, label, 192);
+  if (!SAFE_IDENTIFIER_PATTERN.test(normalized)) {
+    throw new TypeError(`${label} must be a stable identifier containing only letters, digits, dot, underscore, colon, or dash.`);
+  }
+  return normalized;
+}
+function normalizedHash(value, label) {
+  if (typeof value !== "string" || !SHA256_PATTERN.test(value)) {
+    throw new TypeError(`${label} must be a 64-character lowercase SHA-256 hash.`);
+  }
+  return value;
+}
+function normalizedTimestamp(value, label) {
+  if (typeof value !== "string") throw new TypeError(`${label} must be a canonical UTC timestamp.`);
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString() !== value) {
+    throw new TypeError(`${label} must use canonical ISO-8601 UTC milliseconds.`);
+  }
+  return value;
+}
+function isSessionPhase(value) {
+  return typeof value === "string" && SESSION_PHASES.includes(value);
+}
+function normalizeSourceHashes(sourceHashes) {
+  if (!isPlainRecord(sourceHashes)) throw new TypeError("sourceHashes must be an object.");
+  const normalized = {};
+  for (const key of Object.keys(sourceHashes).sort(compareText2)) {
+    const normalizedKey = normalizedText(key, "source hash key", 1024);
+    normalized[normalizedKey] = normalizedHash(sourceHashes[key], `source hash ${normalizedKey}`);
+  }
+  return normalized;
+}
+function eventIdentity(input) {
+  return {
+    schemaVersion: 1,
+    recordKind: "lifecycle",
+    sessionId: input.sessionId,
+    from: input.from,
+    to: input.to,
+    selectionReviewId: input.selectionReviewId ?? null,
+    sourceHashes: input.sourceHashes,
+    actor: input.actor,
+    previousEventHash: input.previousEventHash
+  };
+}
+function eventHashPayload(event) {
+  return {
+    schemaVersion: event.schemaVersion,
+    recordKind: event.recordKind,
+    id: event.id,
+    sessionId: event.sessionId,
+    from: event.from,
+    to: event.to,
+    ...event.selectionReviewId ? { selectionReviewId: event.selectionReviewId } : {},
+    sourceHashes: event.sourceHashes,
+    actor: event.actor,
+    timestamp: event.timestamp,
+    receiptId: event.receiptId,
+    previousEventHash: event.previousEventHash
+  };
+}
+function isLegalSessionTransition(from, to) {
+  return LEGAL_SESSION_TRANSITIONS[from].includes(to);
+}
+function createLifecycleEvent(input) {
+  const sessionId = normalizedIdentifier(input.sessionId, "sessionId");
+  if (!isSessionPhase(input.from) || !isSessionPhase(input.to)) throw new TypeError("Lifecycle phase is invalid.");
+  if (!isLegalSessionTransition(input.from, input.to)) {
+    throw new TypeError(`Illegal lifecycle transition ${input.from} -> ${input.to}.`);
+  }
+  const selectionReviewId = input.selectionReviewId ? normalizedIdentifier(input.selectionReviewId, "selectionReviewId") : void 0;
+  if (input.from === "idle" && input.to === "selected" && !selectionReviewId) {
+    throw new TypeError("idle -> selected requires an approved selectionReviewId.");
+  }
+  const sourceHashes = normalizeSourceHashes(input.sourceHashes ?? {});
+  const actor = normalizedText(input.actor, "actor", 256);
+  const timestamp = normalizedTimestamp(input.timestamp, "timestamp");
+  const previousEventHash = normalizedHash(input.previousEventHash, "previousEventHash");
+  const identity = eventIdentity({
+    sessionId,
+    from: input.from,
+    to: input.to,
+    selectionReviewId,
+    sourceHashes,
+    actor,
+    previousEventHash
+  });
+  const id = `vc4-lifecycle-${sha256(canonicalJson(identity)).slice(0, 24)}`;
+  const receiptId = `vc4-receipt-${sha256(`lifecycle-receipt:${id}`).slice(0, 24)}`;
+  const withoutHash = {
+    schemaVersion: 1,
+    recordKind: "lifecycle",
+    id,
+    sessionId,
+    from: input.from,
+    to: input.to,
+    ...selectionReviewId ? { selectionReviewId } : {},
+    sourceHashes,
+    actor,
+    timestamp,
+    receiptId,
+    previousEventHash
+  };
+  return { ...withoutHash, eventHash: sha256(canonicalJson(eventHashPayload(withoutHash))) };
+}
+function validateExactEventKeys(record) {
+  const required = /* @__PURE__ */ new Set([
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "sessionId",
+    "from",
+    "to",
+    "sourceHashes",
+    "actor",
+    "timestamp",
+    "receiptId",
+    "previousEventHash",
+    "eventHash"
+  ]);
+  const allowed = /* @__PURE__ */ new Set([...required, "selectionReviewId"]);
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) throw new TypeError(`Lifecycle event contains unsupported field ${key}.`);
+  }
+  for (const key of required) {
+    if (!Object.hasOwn(record, key)) throw new TypeError(`Lifecycle event is missing field ${key}.`);
+  }
+}
+function validateLifecycleEvent(value) {
+  if (!isPlainRecord(value)) throw new TypeError("Lifecycle event must be an object.");
+  validateExactEventKeys(value);
+  if (value.schemaVersion !== 1 || value.recordKind !== "lifecycle") {
+    throw new TypeError("Lifecycle event schemaVersion or recordKind is invalid.");
+  }
+  if (!isSessionPhase(value.from) || !isSessionPhase(value.to)) throw new TypeError("Lifecycle event phase is invalid.");
+  const expected = createLifecycleEvent({
+    sessionId: normalizedIdentifier(value.sessionId, "sessionId"),
+    from: value.from,
+    to: value.to,
+    ...value.selectionReviewId !== void 0 ? { selectionReviewId: normalizedIdentifier(value.selectionReviewId, "selectionReviewId") } : {},
+    sourceHashes: normalizeSourceHashes(value.sourceHashes),
+    actor: normalizedText(value.actor, "actor", 256),
+    timestamp: normalizedTimestamp(value.timestamp, "timestamp"),
+    previousEventHash: normalizedHash(value.previousEventHash, "previousEventHash")
+  });
+  if (value.id !== expected.id) throw new TypeError("Lifecycle event ID does not match its deterministic identity.");
+  if (value.receiptId !== expected.receiptId) throw new TypeError("Lifecycle receipt ID does not match its event.");
+  if (value.eventHash !== expected.eventHash) throw new TypeError("Lifecycle event hash does not match its content.");
+  return expected;
+}
+function failure(code, message, line) {
+  return { ok: false, canMutate: false, code, message, ...line === void 0 ? {} : { line } };
+}
+function failureFrom(error, fallbackLine) {
+  if (error instanceof LifecycleCoreError) return failure(error.code, error.message, error.line ?? fallbackLine);
+  return failure(
+    "invalid-event",
+    error instanceof Error ? error.message : "Lifecycle validation failed.",
+    fallbackLine
+  );
+}
+function deriveLifecycleState(events) {
+  const normalizedEvents = [];
+  const bySession = /* @__PURE__ */ new Map();
+  const eventIds = /* @__PURE__ */ new Set();
+  const receiptIds = /* @__PURE__ */ new Set();
+  const eventHashes = /* @__PURE__ */ new Set();
+  let headHash = LIFECYCLE_GENESIS_HASH;
+  events.forEach((rawEvent, index) => {
+    const line = index + 1;
+    let event;
+    try {
+      event = validateLifecycleEvent(rawEvent);
+    } catch (error) {
+      throw new LifecycleCoreError(
+        "invalid-event",
+        error instanceof Error ? error.message : "Lifecycle event is invalid.",
+        line
+      );
+    }
+    if (event.previousEventHash !== headHash) {
+      throw new LifecycleCoreError("broken-chain", `Lifecycle hash chain breaks at event ${event.id}.`, line);
+    }
+    if (eventIds.has(event.id) || receiptIds.has(event.receiptId) || eventHashes.has(event.eventHash)) {
+      throw new LifecycleCoreError("duplicate-event", `Lifecycle event ${event.id} is duplicated.`, line);
+    }
+    const prior = bySession.get(event.sessionId);
+    const currentPhase = prior?.phase ?? "idle";
+    if (event.from !== currentPhase || !isLegalSessionTransition(event.from, event.to)) {
+      throw new LifecycleCoreError(
+        "illegal-transition",
+        `Lifecycle event ${event.id} requests ${event.from} -> ${event.to} while ${event.sessionId} is ${currentPhase}.`,
+        line
+      );
+    }
+    if (event.from === "idle" && event.to === "selected" && !event.selectionReviewId) {
+      throw new LifecycleCoreError("selection-missing", `Lifecycle event ${event.id} has no selection review.`, line);
+    }
+    if (prior?.selectionReviewId && event.selectionReviewId && prior.selectionReviewId !== event.selectionReviewId) {
+      throw new LifecycleCoreError(
+        "selection-conflict",
+        `Lifecycle event ${event.id} changes the session selection review.`,
+        line
+      );
+    }
+    const nextState = {
+      sessionId: event.sessionId,
+      phase: event.to,
+      ...event.selectionReviewId || prior?.selectionReviewId ? { selectionReviewId: event.selectionReviewId ?? prior?.selectionReviewId } : {},
+      lastEventId: event.id,
+      lastEventHash: event.eventHash
+    };
+    bySession.set(event.sessionId, nextState);
+    const activeSessions = [...bySession.values()].filter(
+      (state) => state.phase !== "idle" && state.phase !== "closed"
+    );
+    if (activeSessions.length > 1) {
+      throw new LifecycleCoreError(
+        "split-active-sessions",
+        `Lifecycle ledger contains multiple active sessions: ${activeSessions.map((state) => state.sessionId).sort(compareText2).join(", ")}.`,
+        line
+      );
+    }
+    eventIds.add(event.id);
+    receiptIds.add(event.receiptId);
+    eventHashes.add(event.eventHash);
+    normalizedEvents.push(event);
+    headHash = event.eventHash;
+  });
+  const sessions = [...bySession.values()].sort((left, right) => compareText2(left.sessionId, right.sessionId));
+  const activeSession = sessions.find((state) => state.phase !== "idle" && state.phase !== "closed") ?? null;
+  return { events: normalizedEvents, sessions, activeSession, headHash };
+}
+function validateLifecycleEvents(events) {
+  try {
+    return { ok: true, canMutate: true, state: deriveLifecycleState(events) };
+  } catch (error) {
+    return failureFrom(error);
+  }
+}
+function parseLifecycleJsonl(jsonl) {
+  if (typeof jsonl !== "string") return failure("malformed-jsonl", "Lifecycle JSONL must be a string.");
+  if (!jsonl) return { ok: true, canMutate: true, state: deriveLifecycleState([]) };
+  if (!jsonl.endsWith("\n")) {
+    return failure(
+      "unterminated-jsonl",
+      "Lifecycle JSONL must end with a newline; the last event may be partially written.",
+      jsonl.split("\n").length
+    );
+  }
+  const lines = jsonl.slice(0, -1).split("\n");
+  const records = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (!line) return failure("malformed-jsonl", "Lifecycle JSONL cannot contain blank records.", index + 1);
+    try {
+      records.push(JSON.parse(line));
+    } catch {
+      return failure("malformed-jsonl", "Lifecycle JSONL contains invalid JSON.", index + 1);
+    }
+  }
+  try {
+    return { ok: true, canMutate: true, state: deriveLifecycleState(records) };
+  } catch (error) {
+    return failureFrom(error);
+  }
+}
+function validateSelectionAuthorization(selection, sessionId) {
+  if (!selection) return failure("selection-missing", "Prepare Session requires one fresh approved selection review.");
+  let reviewId;
+  let selectedSessionId;
+  try {
+    reviewId = normalizedIdentifier(selection.reviewId, "selection review ID");
+    selectedSessionId = normalizedIdentifier(selection.sessionId, "selection session ID");
+    normalizedHash(selection.sourceSnapshotHash, "selection source snapshot hash");
+    normalizedHash(selection.currentSourceHash, "selection current source hash");
+  } catch (error) {
+    return failure("invalid-request", error instanceof Error ? error.message : "Selection authorization is invalid.");
+  }
+  if (selectedSessionId !== sessionId) {
+    return failure(
+      "selection-session-mismatch",
+      `Selection review ${reviewId} belongs to ${selectedSessionId}, not ${sessionId}.`
+    );
+  }
+  if (selection.authorityMode !== "player-declaration" && selection.authorityMode !== "dm-selection-live-handoff") {
+    return failure("invalid-request", "Selection authority mode is invalid or mixed.");
+  }
+  if (selection.reviewStatus !== "approved") {
+    return failure("selection-not-approved", `Selection review ${reviewId} is not approved.`);
+  }
+  if (!selection.isFresh) return failure("selection-stale", `Selection review ${reviewId} is stale and requires re-review.`);
+  if (!Number.isInteger(selection.approvedSelectionCount) || selection.approvedSelectionCount !== 1) {
+    return failure("selection-conflict", "Exactly one approved selection is required for a session.");
+  }
+  if (!Number.isInteger(selection.conflictCount) || selection.conflictCount !== 0) {
+    return failure("selection-conflict", `Selection review ${reviewId} has unresolved conflicts.`);
+  }
+  if (!selection.sourceOriginVerified) {
+    return failure("selection-origin-unverified", `Selection review ${reviewId} has an unverified runtime or path origin.`);
+  }
+  if (selection.sourceSnapshotHash !== selection.currentSourceHash) {
+    return failure(
+      "selection-source-changed",
+      `Selection review ${reviewId} changed at its source and requires re-review.`
+    );
+  }
+  return selection;
+}
+function transitionSession(events, request) {
+  const current = validateLifecycleEvents(events);
+  if (!current.ok) return { ...current, status: "blocked", appended: false, event: null };
+  let sessionId;
+  let actor;
+  let timestamp;
+  let sourceHashes;
+  try {
+    sessionId = normalizedIdentifier(request.sessionId, "sessionId");
+    actor = normalizedText(request.actor, "actor", 256);
+    timestamp = normalizedTimestamp(request.timestamp, "timestamp");
+    sourceHashes = normalizeSourceHashes(request.sourceHashes ?? {});
+    if (!isSessionPhase(request.to)) throw new TypeError("Requested lifecycle phase is invalid.");
+  } catch (error) {
+    const blocked2 = failure("invalid-request", error instanceof Error ? error.message : "Transition request is invalid.");
+    return { ...blocked2, status: "blocked", appended: false, event: null };
+  }
+  const prior = current.state.sessions.find((state) => state.sessionId === sessionId);
+  const from = prior?.phase ?? "idle";
+  if (request.to === from) {
+    return { ok: true, status: "unchanged", appended: false, event: null, state: current.state };
+  }
+  if (!isLegalSessionTransition(from, request.to)) {
+    const blocked2 = failure(
+      "illegal-transition",
+      `Cannot transition ${sessionId} from ${from} to ${request.to}. Allowed: ${LEGAL_SESSION_TRANSITIONS[from].join(", ") || "none"}.`
+    );
+    return { ...blocked2, status: "blocked", appended: false, event: null };
+  }
+  let selectionReviewId = prior?.selectionReviewId;
+  if (from === "idle" && request.to === "selected") {
+    const selection = validateSelectionAuthorization(request.selection, sessionId);
+    if ("ok" in selection) return { ...selection, status: "blocked", appended: false, event: null };
+    selectionReviewId = selection.reviewId;
+    const selectionSourceKey = `selection:${selection.reviewId}`;
+    if (sourceHashes[selectionSourceKey] && sourceHashes[selectionSourceKey] !== selection.sourceSnapshotHash) {
+      const blocked2 = failure(
+        "selection-source-changed",
+        `Transition source hash for selection review ${selection.reviewId} conflicts with the reviewed snapshot.`
+      );
+      return { ...blocked2, status: "blocked", appended: false, event: null };
+    }
+    sourceHashes = {
+      ...sourceHashes,
+      [selectionSourceKey]: selection.sourceSnapshotHash
+    };
+  }
+  let event;
+  try {
+    event = createLifecycleEvent({
+      sessionId,
+      from,
+      to: request.to,
+      ...selectionReviewId ? { selectionReviewId } : {},
+      sourceHashes,
+      actor,
+      timestamp,
+      previousEventHash: current.state.headHash
+    });
+  } catch (error) {
+    const blocked2 = failure("invalid-request", error instanceof Error ? error.message : "Transition event is invalid.");
+    return { ...blocked2, status: "blocked", appended: false, event: null };
+  }
+  const next = validateLifecycleEvents([...current.state.events, event]);
+  if (!next.ok) return { ...next, status: "blocked", appended: false, event: null };
+  return { ok: true, status: "applied", appended: true, event, state: next.state };
+}
+function recoverLifecycleFromJsonl(jsonl, activeRoomSessionId) {
+  const parsed = parseLifecycleJsonl(jsonl);
+  if (!parsed.ok) return parsed;
+  if (activeRoomSessionId !== void 0) {
+    let normalizedActiveRoom = null;
+    try {
+      normalizedActiveRoom = activeRoomSessionId === null ? null : normalizedIdentifier(activeRoomSessionId, "active room session ID");
+    } catch (error) {
+      return failure("active-room-mismatch", error instanceof Error ? error.message : "Active room is invalid.");
+    }
+    const ledgerActiveRoom = parsed.state.activeSession?.sessionId ?? null;
+    if (normalizedActiveRoom !== ledgerActiveRoom) {
+      return failure(
+        "active-room-mismatch",
+        `Runtime active room ${normalizedActiveRoom ?? "none"} does not match lifecycle session ${ledgerActiveRoom ?? "none"}.`
+      );
+    }
+  }
+  const active = parsed.state.activeSession;
+  const restart = active ? {
+    sessionId: active.sessionId,
+    phase: active.phase,
+    ...active.selectionReviewId ? { selectionReviewId: active.selectionReviewId } : {},
+    lastEventId: active.lastEventId,
+    lastEventHash: active.lastEventHash
+  } : null;
+  return { ...parsed, restart };
+}
+var REQUIRED_SURFACE_ROLES = [
+  "run",
+  "quick-sheet",
+  "table-log",
+  "people",
+  "places",
+  "maps",
+  "operations"
+];
+function normalizeVaultTargetPath(value, label) {
+  const path = normalizedText(value, label, 1024);
+  if (path.startsWith("/") || path.includes("\\")) throw new TypeError(`${label} must be a vault-relative POSIX path.`);
+  const components = path.split("/");
+  if (components.some((component) => component === "" || component === "." || component === "..")) {
+    throw new TypeError(`${label} contains an empty, current, or parent path segment.`);
+  }
+  return components.join("/");
+}
+function surfaceRoleIndex(role) {
+  return REQUIRED_SURFACE_ROLES.indexOf(role);
+}
+function buildRequiredSurfacePlan(input) {
+  const sessionId = normalizedIdentifier(input.sessionId, "sessionId");
+  const byRole = /* @__PURE__ */ new Map();
+  for (const requirement of input.requirements) {
+    if (!REQUIRED_SURFACE_ROLES.includes(requirement.role)) {
+      throw new TypeError(`Unknown required surface role ${String(requirement.role)}.`);
+    }
+    const targetPath = normalizeVaultTargetPath(requirement.targetPath, `${requirement.role} targetPath`);
+    const preferredLeafId = requirement.preferredLeafId ? normalizedIdentifier(requirement.preferredLeafId, `${requirement.role} preferredLeafId`) : void 0;
+    const prior = byRole.get(requirement.role);
+    if (prior) {
+      if (prior.targetPath !== targetPath || prior.preferredLeafId !== void 0 && preferredLeafId !== void 0 && prior.preferredLeafId !== preferredLeafId) {
+        throw new TypeError(`Required surface role ${requirement.role} has conflicting targets.`);
+      }
+      byRole.set(requirement.role, {
+        targetPath,
+        ...prior.preferredLeafId ?? preferredLeafId ? { preferredLeafId: prior.preferredLeafId ?? preferredLeafId } : {}
+      });
+      continue;
+    }
+    byRole.set(requirement.role, { targetPath, ...preferredLeafId ? { preferredLeafId } : {} });
+  }
+  const missingRoles = REQUIRED_SURFACE_ROLES.filter((role) => !byRole.has(role));
+  if (missingRoles.length > 0) throw new TypeError(`Required surface plan is missing: ${missingRoles.join(", ")}.`);
+  const leafById = /* @__PURE__ */ new Map();
+  for (const leaf of input.existingLeaves ?? []) {
+    const leafId = normalizedIdentifier(leaf.leafId, "existing leafId");
+    const targetPath = normalizeVaultTargetPath(leaf.targetPath, `existing leaf ${leafId} targetPath`);
+    const priorPath = leafById.get(leafId);
+    if (priorPath && priorPath !== targetPath) throw new TypeError(`Existing leaf ${leafId} has conflicting targets.`);
+    leafById.set(leafId, targetPath);
+  }
+  const rolesByPath = /* @__PURE__ */ new Map();
+  const preferredByPath = /* @__PURE__ */ new Map();
+  for (const role of REQUIRED_SURFACE_ROLES) {
+    const requirement = byRole.get(role);
+    const roles = rolesByPath.get(requirement.targetPath) ?? [];
+    roles.push(role);
+    rolesByPath.set(requirement.targetPath, roles);
+    if (requirement.preferredLeafId) {
+      const priorPreferred = preferredByPath.get(requirement.targetPath);
+      if (priorPreferred && priorPreferred !== requirement.preferredLeafId) {
+        throw new TypeError(`Target ${requirement.targetPath} has conflicting preferred leaves.`);
+      }
+      const existingPreferredTarget = leafById.get(requirement.preferredLeafId);
+      if (existingPreferredTarget && existingPreferredTarget !== requirement.targetPath) {
+        throw new TypeError(`Preferred leaf ${requirement.preferredLeafId} is open on a different target.`);
+      }
+      preferredByPath.set(requirement.targetPath, requirement.preferredLeafId);
+    }
+  }
+  const redundantLeafIds = /* @__PURE__ */ new Set();
+  const surfaces = [...rolesByPath.entries()].map(([targetPath, roles]) => {
+    const candidates = [...leafById.entries()].filter(([, leafPath]) => leafPath === targetPath).map(([leafId]) => leafId).sort(compareText2);
+    const preferred = preferredByPath.get(targetPath);
+    const reusableLeaf = preferred && candidates.includes(preferred) ? preferred : candidates[0];
+    for (const leafId of candidates) {
+      if (leafId !== reusableLeaf) redundantLeafIds.add(leafId);
+    }
+    return {
+      roles: [...roles].sort((left, right) => surfaceRoleIndex(left) - surfaceRoleIndex(right)),
+      targetPath,
+      action: reusableLeaf ? "reuse" : "open",
+      ...reusableLeaf ? { leafId: reusableLeaf } : {}
+    };
+  }).sort((left, right) => {
+    const roleDifference = surfaceRoleIndex(left.roles[0]) - surfaceRoleIndex(right.roles[0]);
+    return roleDifference || compareText2(left.targetPath, right.targetPath);
+  });
+  const redundant = [...redundantLeafIds].sort(compareText2);
+  const identity = { schemaVersion: 1, recordKind: "required-surface-plan", sessionId, surfaces, redundantLeafIds: redundant };
+  return {
+    schemaVersion: 1,
+    recordKind: "required-surface-plan",
+    id: `vc4-surface-plan-${sha256(canonicalJson(identity)).slice(0, 24)}`,
+    sessionId,
+    surfaces,
+    redundantLeafIds: redundant
+  };
+}
+var CONTEXT_AUTHORITY_LABELS = {
+  1: "played-journal-or-explicit-confirmation",
+  2: "canon-decisions-log",
+  3: "current-state",
+  4: "authoritative-entity-owner",
+  5: "operational-board",
+  6: "conditional-or-dormant-source",
+  7: "historical-report-or-audit"
+};
+function normalizeGenerator(input) {
+  return {
+    id: normalizedIdentifier(input.id, "generator ID"),
+    version: normalizedText(input.version, "generator version", 128)
+  };
+}
+function normalizeManagedGeneration(input) {
+  return {
+    generator: normalizeGenerator(input.generator),
+    generatedAt: normalizedTimestamp(input.generatedAt, "generatedAt"),
+    reviewOwner: normalizedText(input.reviewOwner, "reviewOwner", 256),
+    retentionClassification: normalizedIdentifier(input.retentionClassification, "retentionClassification"),
+    cleanupPolicy: normalizedText(input.cleanupPolicy, "cleanupPolicy", 512)
+  };
+}
+function sessionSlug(sessionId) {
+  const slug = sessionId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return slug || "session";
+}
+function normalizeContextSource(input) {
+  const path = normalizeVaultTargetPath(input.path, "context source path");
+  const heading = input.heading === void 0 ? void 0 : normalizedText(input.heading, "context source heading", 512);
+  const blockId = input.blockId === void 0 ? void 0 : normalizedIdentifier(input.blockId, "context source blockId");
+  if (!Number.isInteger(input.authorityLayer) || !(input.authorityLayer in CONTEXT_AUTHORITY_LABELS)) {
+    throw new TypeError("Context source authorityLayer must be an integer from 1 through 7.");
+  }
+  if (!Number.isInteger(input.modifiedTimeMs) || input.modifiedTimeMs < 0) {
+    throw new TypeError("Context source modifiedTimeMs must be a non-negative integer.");
+  }
+  if (!["dm", "players", "both"].includes(input.audience)) throw new TypeError("Context source audience is invalid.");
+  if (!["canonical", "conditional", "proposed", "historical"].includes(input.canonStatus)) {
+    throw new TypeError("Context source canonStatus is invalid.");
+  }
+  if (!["played", "current", "operational", "conditional", "historical"].includes(input.lifecycleClassification)) {
+    throw new TypeError("Context source lifecycleClassification is invalid.");
+  }
+  const sourceHash = normalizedHash(input.sourceHash, "context source hash");
+  const identity = { path, heading: heading ?? null, blockId: blockId ?? null };
+  return {
+    id: `vc4-context-source-${sha256(canonicalJson(identity)).slice(0, 24)}`,
+    path,
+    ...heading ? { heading } : {},
+    ...blockId ? { blockId } : {},
+    authorityLayer: input.authorityLayer,
+    authorityLabel: CONTEXT_AUTHORITY_LABELS[input.authorityLayer],
+    sourceHash,
+    modifiedTimeMs: input.modifiedTimeMs,
+    audience: input.audience,
+    canonStatus: input.canonStatus,
+    lifecycleClassification: input.lifecycleClassification,
+    whyIncluded: normalizedText(input.whyIncluded, "whyIncluded", 1024)
+  };
+}
+function buildContextManifest(input) {
+  const sessionId = normalizedIdentifier(input.sessionId, "sessionId");
+  const selectionReviewId = normalizedIdentifier(input.selectionReviewId, "selectionReviewId");
+  if (!isSessionPhase(input.lifecycleState)) throw new TypeError("Context manifest lifecycleState is invalid.");
+  if (input.lifecycleState === "idle" || input.lifecycleState === "closed") {
+    throw new TypeError("Context manifest requires an active selected-through-reviewed lifecycle state.");
+  }
+  if (input.sources.length === 0) throw new TypeError("Context manifest requires at least one cited source.");
+  const generation = normalizeManagedGeneration(input.generation);
+  const sourceById = /* @__PURE__ */ new Map();
+  for (const rawSource of input.sources) {
+    const source = normalizeContextSource(rawSource);
+    const prior = sourceById.get(source.id);
+    if (prior && canonicalJson(prior) !== canonicalJson(source)) {
+      throw new TypeError(`Context source ${source.path} has conflicting snapshots or metadata.`);
+    }
+    sourceById.set(source.id, source);
+  }
+  const sources = [...sourceById.values()].sort(
+    (left, right) => left.authorityLayer - right.authorityLayer || compareText2(left.path, right.path) || compareText2(left.heading ?? "", right.heading ?? "") || compareText2(left.blockId ?? "", right.blockId ?? "")
+  );
+  const sourceHashes = Object.fromEntries(sources.map((source) => [source.id, source.sourceHash]));
+  const provenance = { kind: "cited-vault-sources", sourceIds: sources.map((source) => source.id) };
+  const identity = {
+    schemaVersion: 1,
+    recordKind: "context-manifest",
+    sessionId,
+    selectionReviewId,
+    lifecycleState: input.lifecycleState,
+    provenance,
+    sourceHashes,
+    sources,
+    generator: generation.generator,
+    generatedAt: generation.generatedAt,
+    audience: "dm",
+    canonStatus: "conditional",
+    reviewOwner: generation.reviewOwner,
+    retentionClassification: generation.retentionClassification,
+    cleanupPolicy: generation.cleanupPolicy
+  };
+  const id = `vc4-context-manifest-${sha256(canonicalJson(identity)).slice(0, 24)}`;
+  return {
+    ...identity,
+    id,
+    deterministicFilename: `context-manifest-${sessionSlug(sessionId)}-${id.slice(-24)}.json`
+  };
+}
+function buildCloseoutPacket(input) {
+  const sessionId = normalizedIdentifier(input.sessionId, "sessionId");
+  const lifecycleHeadHash = normalizedHash(input.lifecycleHeadHash, "lifecycleHeadHash");
+  const contextManifestId = normalizedIdentifier(input.contextManifestId, "contextManifestId");
+  const contextManifestHash = normalizedHash(input.contextManifestHash, "contextManifestHash");
+  const generation = normalizeManagedGeneration(input.generation);
+  const referenceByIdentity = /* @__PURE__ */ new Map();
+  for (const reference of input.recordReferences) {
+    if (!["evidence", "open-question", "ruling", "canon-proposal", "integration-failure"].includes(reference.kind)) {
+      throw new TypeError(`Closeout reference kind ${String(reference.kind)} is invalid.`);
+    }
+    const normalized = {
+      kind: reference.kind,
+      recordId: normalizedIdentifier(reference.recordId, "closeout recordId"),
+      sourceHash: normalizedHash(reference.sourceHash, "closeout sourceHash")
+    };
+    const identity2 = `${normalized.kind}:${normalized.recordId}`;
+    const prior = referenceByIdentity.get(identity2);
+    if (prior && prior.sourceHash !== normalized.sourceHash) {
+      throw new TypeError(`Closeout reference ${identity2} has conflicting source hashes.`);
+    }
+    referenceByIdentity.set(identity2, normalized);
+  }
+  const recordReferences = [...referenceByIdentity.values()].sort(
+    (left, right) => compareText2(left.kind, right.kind) || compareText2(left.recordId, right.recordId)
+  );
+  const recordIds = recordReferences.map((reference) => `${reference.kind}:${reference.recordId}`);
+  const provenance = { kind: "review-proposal-inputs", recordIds };
+  const sourceHashes = {
+    [`context-manifest:${contextManifestId}`]: contextManifestHash,
+    ...Object.fromEntries(
+      recordReferences.map((reference) => [`${reference.kind}:${reference.recordId}`, reference.sourceHash])
+    )
+  };
+  const identity = {
+    schemaVersion: 1,
+    recordKind: "closeout-packet",
+    sessionId,
+    lifecycleState: "closeout",
+    lifecycleHeadHash,
+    contextManifestId,
+    contextManifestHash,
+    recordReferences,
+    provenance,
+    sourceHashes,
+    generator: generation.generator,
+    generatedAt: generation.generatedAt,
+    audience: "dm",
+    canonStatus: "proposed",
+    disposition: "proposal-only",
+    reviewStatus: "pending",
+    reviewOwner: generation.reviewOwner,
+    retentionClassification: generation.retentionClassification,
+    cleanupPolicy: generation.cleanupPolicy
+  };
+  const id = `vc4-closeout-${sha256(canonicalJson(identity)).slice(0, 24)}`;
+  return {
+    ...identity,
+    id,
+    deterministicFilename: `closeout-${sessionSlug(sessionId)}-${id.slice(-24)}.json`
+  };
+}
+
+// src/vc4-operations.ts
+function currentJsonl(value) {
+  return value ?? "";
+}
+function parseCandidateLedger(jsonl, expectedKind) {
+  const records = parseLedgerJsonl(currentJsonl(jsonl), {
+    allowedRecordKinds: [expectedKind, "conflict"]
+  });
+  for (const record of records) {
+    if (record.recordKind === "conflict" && record.candidateRecord.recordKind !== expectedKind) {
+      throw new Error(
+        `The ${expectedKind} ledger contains a conflict for ${record.candidateRecord.recordKind}.`
+      );
+    }
+  }
+  return records;
+}
+function parseReceiptLedger(jsonl) {
+  return parseLedgerJsonl(currentJsonl(jsonl), { allowedRecordKinds: ["receipt"] }).map((record) => {
+    if (record.recordKind !== "receipt") throw new Error("Receipt ledger contains a non-receipt record.");
+    return record;
+  });
+}
+function operationFor(path, current, contents) {
+  return current === null ? { kind: "create", path, contents } : { kind: "append", path, contents };
+}
+function validateCandidateForTarget(candidateValue, expectedKind) {
+  const candidate = validateLedgerRecord(candidateValue);
+  if (candidate.recordKind === "conflict" || candidate.recordKind === "receipt") {
+    throw new Error("Only evidence, review, or canon-proposal candidates can enter this workflow.");
+  }
+  if (candidate.recordKind !== expectedKind) {
+    throw new Error(`Expected a ${expectedKind} candidate, received ${candidate.recordKind}.`);
+  }
+  return candidate;
+}
+function priorConflictForCandidate(records, candidate) {
+  return records.find(
+    (record) => record.recordKind === "conflict" && record.candidateRecordId === candidate.id
+  ) ?? null;
+}
+function buildLedgerMutationProposal(input) {
+  const candidate = validateCandidateForTarget(input.candidate, input.expectedKind);
+  const targetRecords = parseCandidateLedger(input.currentTargetJsonl, input.expectedKind);
+  const receiptRecords = parseReceiptLedger(input.currentReceiptJsonl);
+  const priorConflict = priorConflictForCandidate(targetRecords, candidate);
+  if (priorConflict !== null) {
+    return {
+      status: "duplicate",
+      proposal: null,
+      candidate,
+      existing: priorConflict,
+      recordToAppend: null,
+      receipt: null
+    };
+  }
+  const appendPlan = planLedgerAppend(targetRecords, candidate, input.timestamp);
+  if (appendPlan.status === "duplicate") {
+    return {
+      status: "duplicate",
+      proposal: null,
+      candidate,
+      existing: appendPlan.existing,
+      recordToAppend: null,
+      receipt: null
+    };
+  }
+  const recordToAppend = appendPlan.status === "conflict" ? appendPlan.conflict : candidate;
+  const serializedTargetAppend = serializeLedgerRecord(recordToAppend);
+  const finalTargetHash = sha256Hex(`${currentJsonl(input.currentTargetJsonl)}${serializedTargetAppend}`);
+  const mutationId = recordToAppend.id;
+  const priorReceipt = receiptRecords.find(
+    (receipt2) => receipt2.operation === input.operation && receipt2.mutationId === mutationId
+  );
+  if (priorReceipt !== void 0) {
+    throw new Error(
+      `Receipt ${priorReceipt.id} already claims ${input.operation}:${mutationId} while its target mutation is absent.`
+    );
+  }
+  const subjectIds = recordToAppend.recordKind === "conflict" ? [recordToAppend.id, recordToAppend.candidateRecordId, recordToAppend.existingRecordId] : [recordToAppend.id];
+  const receipt = createMutationReceiptRecord({
+    operation: input.operation,
+    mutationId,
+    subjectIds,
+    actor: input.actor,
+    timestamp: input.timestamp,
+    resultHash: finalTargetHash
+  });
+  if (receiptRecords.some((existing) => existing.id === receipt.id)) {
+    throw new Error(`Receipt ${receipt.id} already exists while target mutation ${mutationId} is absent.`);
+  }
+  const serializedReceipt = serializeLedgerRecord(receipt);
+  const proposal = {
+    id: `vc4-mutation-${sha256Hex(
+      stableCanonicalJson({ targetPath: input.targetPath, recordId: recordToAppend.id, receiptId: receipt.id })
+    ).slice(0, 24)}`,
+    title: input.title,
+    summary: appendPlan.status === "conflict" ? `${input.summary} The candidate remains blocked; this transaction records only the visible conflict and receipt.` : input.summary,
+    phase: "propose",
+    canonImpact: "candidate-only",
+    operations: [
+      operationFor(input.targetPath, input.currentTargetJsonl, serializedTargetAppend),
+      operationFor(VAULT_PATHS.receiptLedger, input.currentReceiptJsonl, serializedReceipt)
+    ]
+  };
+  validateProposal(proposal);
+  return {
+    status: appendPlan.status,
+    proposal,
+    candidate,
+    recordToAppend,
+    receipt
+  };
+}
+function buildCaptureEvidenceMutation(input) {
+  const record = validateEvidenceRecord(input.record);
+  return buildLedgerMutationProposal({
+    candidate: record,
+    targetPath: VAULT_PATHS.evidenceLedger,
+    expectedKind: "evidence",
+    currentTargetJsonl: input.currentEvidenceJsonl,
+    currentReceiptJsonl: input.currentReceiptJsonl,
+    operation: "evidence.capture",
+    actor: input.receiptActor ?? record.actor,
+    timestamp: input.timestamp,
+    title: "Capture evidence",
+    summary: `Append evidence ${record.id} without mutating canon.`
+  });
+}
+function evidenceFromCurrentLedger(currentEvidenceJsonl, evidenceId) {
+  const matches = parseCandidateLedger(currentEvidenceJsonl, "evidence").filter(
+    (record) => record.recordKind === "evidence" && record.id === evidenceId
+  );
+  if (matches.length !== 1 || matches[0] === void 0) {
+    throw new Error(`Evidence ${evidenceId} must appear exactly once in the current evidence ledger.`);
+  }
+  return matches[0];
+}
+function reviewsFromCurrentLedger(currentReviewJsonl) {
+  return parseCandidateLedger(currentReviewJsonl, "review").filter(
+    (record) => record.recordKind === "review"
+  );
+}
+function buildEvidenceReviewPreviewFromJsonl(input) {
+  const evidence = evidenceFromCurrentLedger(input.currentEvidenceJsonl, input.evidenceId);
+  const reviews = reviewsFromCurrentLedger(input.currentReviewJsonl);
+  return createEvidenceReviewPreview(evidence, input.currentSourceSnapshotHash, reviews);
+}
+function buildReviewEvidenceMutation(input) {
+  parseReceiptLedger(input.currentReceiptJsonl);
+  const evidence = evidenceFromCurrentLedger(input.currentEvidenceJsonl, input.evidenceId);
+  const priorReviews = reviewsFromCurrentLedger(input.currentReviewJsonl);
+  if (input.preview.evidenceId !== evidence.id || input.preview.evidenceFingerprint !== evidence.fingerprint) {
+    throw new Error("Evidence changed after review preview; reopen the review.");
+  }
+  if (input.preview.sourceSnapshotHash !== evidence.sourceSnapshotHash || input.currentSourceSnapshotHash !== evidence.sourceSnapshotHash) {
+    throw new Error("Source changed after review preview; capture fresh evidence and reopen the review.");
+  }
+  const exactExisting = priorReviews.find(
+    (review2) => review2.evidenceId === evidence.id && review2.evidenceFingerprint === evidence.fingerprint && review2.reviewStatus === input.reviewStatus && review2.reviewer === input.reviewer && review2.reason === input.reason && review2.sourceSnapshotHashAtReview === input.currentSourceSnapshotHash && review2.priorReviewSetHash === input.preview.priorReviewSetHash
+  );
+  if (exactExisting !== void 0) {
+    return {
+      status: "duplicate",
+      proposal: null,
+      candidate: exactExisting,
+      existing: exactExisting,
+      recordToAppend: null,
+      receipt: null
+    };
+  }
+  const review = createEvidenceReviewRecord({
+    evidence,
+    reviewStatus: input.reviewStatus,
+    reviewer: input.reviewer,
+    reviewedAt: input.reviewedAt,
+    reason: input.reason,
+    preview: input.preview,
+    currentSourceSnapshotHash: input.currentSourceSnapshotHash,
+    priorReviews
+  });
+  const plan = buildLedgerMutationProposal({
+    candidate: review,
+    targetPath: VAULT_PATHS.reviewLedger,
+    expectedKind: "review",
+    currentTargetJsonl: input.currentReviewJsonl,
+    currentReceiptJsonl: input.currentReceiptJsonl,
+    operation: "evidence.review",
+    actor: input.reviewer,
+    timestamp: input.reviewedAt,
+    title: "Review evidence",
+    summary: `Append review ${review.id}; approval records remain separate from evidence and canon.`
+  });
+  if (plan.status === "duplicate") return plan;
+  const proposal = {
+    ...plan.proposal,
+    evidenceSources: [
+      { path: VAULT_PATHS.evidenceLedger, contentHash: sha256Hex(input.currentEvidenceJsonl) }
+    ]
+  };
+  validateProposal(proposal);
+  return { ...plan, proposal };
+}
+function buildQueueCanonProposalMutation(input) {
+  const record = validateCanonProposalRecord(input.record);
+  return buildLedgerMutationProposal({
+    candidate: record,
+    targetPath: VAULT_PATHS.proposalLedger,
+    expectedKind: "proposal",
+    currentTargetJsonl: input.currentProposalJsonl,
+    currentReceiptJsonl: input.currentReceiptJsonl,
+    operation: "canon-proposal.queue",
+    actor: input.actor,
+    timestamp: input.timestamp,
+    title: "Queue canon proposal",
+    summary: `Append proposal ${record.id} to human review; no canonical file is a mutation target.`
+  });
+}
+function resolveSelectionAuthorizationFromJsonl(input) {
+  try {
+    const evidenceLedger = parseLedgerJsonl(currentJsonl(input.evidenceJsonl), {
+      allowedRecordKinds: ["evidence", "conflict"]
+    });
+    const reviewLedger = parseLedgerJsonl(currentJsonl(input.reviewsJsonl), {
+      allowedRecordKinds: ["review", "conflict"]
+    });
+    const separateConflicts = parseLedgerJsonl(currentJsonl(input.conflictsJsonl ?? null), {
+      allowedRecordKinds: ["conflict"]
+    });
+    const evidenceRecords = evidenceLedger.filter((record) => record.recordKind === "evidence");
+    const reviewRecords = reviewLedger.filter((record) => record.recordKind === "review");
+    const conflictRecords = [...evidenceLedger, ...reviewLedger, ...separateConflicts].filter(
+      (record) => record.recordKind === "conflict"
+    );
+    const resolved = resolveFreshApprovedSelection({
+      evidenceRecords,
+      reviewRecords,
+      conflictRecords,
+      expectedSessionOrConcern: input.expectedSessionOrConcern,
+      currentSourceSnapshotHashes: input.currentSourceSnapshotHashes,
+      originPolicy: input.originPolicy,
+      now: input.now,
+      maxEvidenceAgeMs: input.maxEvidenceAgeMs,
+      maxReviewAgeMs: input.maxReviewAgeMs
+    });
+    if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message };
+    const currentSourceHash2 = input.currentSourceSnapshotHashes[evidenceSourceIdentity(resolved.evidence.source)];
+    if (currentSourceHash2 === void 0) {
+      return { ok: false, code: "stale", message: "The current selection source hash is unavailable." };
+    }
+    return {
+      ok: true,
+      evidence: resolved.evidence,
+      review: resolved.review,
+      authorization: {
+        reviewId: resolved.review.id,
+        sessionId: input.lifecycleSessionId,
+        authorityMode: resolved.acceptedSelection.authorityMode,
+        reviewStatus: "approved",
+        isFresh: true,
+        approvedSelectionCount: 1,
+        conflictCount: 0,
+        sourceOriginVerified: true,
+        sourceSnapshotHash: resolved.evidence.sourceSnapshotHash,
+        currentSourceHash: currentSourceHash2
+      }
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      code: "malformed",
+      message: error instanceof Error ? error.message : "Selection ledger parsing failed."
+    };
+  }
+}
+function lifecycleProposal(input) {
+  if (input.events.length === 0) throw new Error("A lifecycle mutation requires at least one event.");
+  const receipts = parseReceiptLedger(input.currentReceiptJsonl);
+  const serializedEvents = input.events.map((event) => `${stableCanonicalJson(event)}
+`).join("");
+  const resultHash = sha256Hex(`${currentJsonl(input.currentLifecycleJsonl)}${serializedEvents}`);
+  const priorReceipt = receipts.find(
+    (receipt2) => receipt2.operation === input.operation && receipt2.mutationId === input.mutationId
+  );
+  if (priorReceipt !== void 0) {
+    throw new Error(
+      `Receipt ${priorReceipt.id} already claims ${input.operation}:${input.mutationId} while lifecycle events are absent.`
+    );
+  }
+  const receipt = createMutationReceiptRecord({
+    operation: input.operation,
+    mutationId: input.mutationId,
+    subjectIds: input.events.flatMap((event) => [event.id, event.receiptId]),
+    actor: input.actor,
+    timestamp: input.timestamp,
+    resultHash
+  });
+  if (receipts.some((existing) => existing.id === receipt.id)) {
+    throw new Error(`Lifecycle receipt ${receipt.id} already exists while its lifecycle events are absent.`);
+  }
+  const proposal = {
+    id: `vc4-lifecycle-mutation-${sha256Hex(
+      stableCanonicalJson({ mutationId: input.mutationId, receiptId: receipt.id })
+    ).slice(0, 24)}`,
+    title: input.title,
+    summary: input.summary,
+    phase: "propose",
+    canonImpact: "none",
+    operations: [
+      operationFor(VAULT_PATHS.lifecycleLedger, input.currentLifecycleJsonl, serializedEvents),
+      operationFor(VAULT_PATHS.receiptLedger, input.currentReceiptJsonl, serializeLedgerRecord(receipt))
+    ]
+  };
+  validateProposal(proposal);
+  return { status: "applied", proposal, events: input.events, receipt };
+}
+function buildLifecycleTransitionProposal(input) {
+  parseReceiptLedger(input.currentReceiptJsonl);
+  const parsed = parseLifecycleJsonl(currentJsonl(input.currentLifecycleJsonl));
+  if (!parsed.ok) {
+    return {
+      status: "blocked",
+      proposal: null,
+      events: [],
+      receipt: null,
+      code: parsed.code,
+      message: parsed.message
+    };
+  }
+  const transition = transitionSession(parsed.state.events, input.request);
+  if (transition.status === "blocked") {
+    return {
+      status: "blocked",
+      proposal: null,
+      events: [],
+      receipt: null,
+      code: transition.code,
+      message: transition.message
+    };
+  }
+  if (transition.status === "unchanged") {
+    return { status: "unchanged", proposal: null, events: [], receipt: null };
+  }
+  return lifecycleProposal({
+    currentLifecycleJsonl: input.currentLifecycleJsonl,
+    currentReceiptJsonl: input.currentReceiptJsonl,
+    events: [transition.event],
+    operation: "lifecycle.transition",
+    actor: input.request.actor,
+    timestamp: input.request.timestamp,
+    title: `Move session to ${input.request.to}`,
+    summary: `Append one ${transition.event.from} -> ${transition.event.to} lifecycle event and one receipt.`,
+    mutationId: transition.event.id
+  });
+}
+function buildReadySessionProposal(input) {
+  parseReceiptLedger(input.currentReceiptJsonl);
+  const parsed = parseLifecycleJsonl(currentJsonl(input.currentLifecycleJsonl));
+  if (!parsed.ok) {
+    return {
+      status: "blocked",
+      proposal: null,
+      events: [],
+      receipt: null,
+      code: parsed.code,
+      message: parsed.message
+    };
+  }
+  const current = parsed.state.sessions.find((session) => session.sessionId === input.sessionId);
+  if (current?.phase === "ready") {
+    return { status: "unchanged", proposal: null, events: [], receipt: null };
+  }
+  if (current?.phase !== "selected" && current?.phase !== "preflight") {
+    return {
+      status: "blocked",
+      proposal: null,
+      events: [],
+      receipt: null,
+      code: "illegal-transition",
+      message: `Ready compilation requires ${input.sessionId} to be selected or preflight.`
+    };
+  }
+  let events = [...parsed.state.events];
+  const appended = [];
+  const targets = current.phase === "selected" ? ["preflight", "ready"] : ["ready"];
+  for (const to of targets) {
+    const transition = transitionSession(events, {
+      sessionId: input.sessionId,
+      to,
+      actor: input.actor,
+      timestamp: input.timestamp,
+      sourceHashes: input.sourceHashes
+    });
+    if (transition.status === "blocked") {
+      return {
+        status: "blocked",
+        proposal: null,
+        events: [],
+        receipt: null,
+        code: transition.code,
+        message: transition.message
+      };
+    }
+    if (transition.status === "applied") {
+      appended.push(transition.event);
+      events = [...transition.state.events];
+    }
+  }
+  if (appended.length === 0) return { status: "unchanged", proposal: null, events: [], receipt: null };
+  const mutationId = `vc4-lifecycle-batch-${sha256Hex(appended.map(({ id }) => id).join(":")).slice(0, 24)}`;
+  return lifecycleProposal({
+    currentLifecycleJsonl: input.currentLifecycleJsonl,
+    currentReceiptJsonl: input.currentReceiptJsonl,
+    events: appended,
+    operation: "lifecycle.preflight-ready",
+    actor: input.actor,
+    timestamp: input.timestamp,
+    title: "Run session preflight",
+    summary: `Append ${appended.length} verified lifecycle event(s) and one receipt; canon remains unchanged.`,
+    mutationId
+  });
+}
+function buildClosedSessionProposal(input) {
+  parseReceiptLedger(input.currentReceiptJsonl);
+  const parsed = parseLifecycleJsonl(currentJsonl(input.currentLifecycleJsonl));
+  if (!parsed.ok) return { status: "blocked", proposal: null, events: [], receipt: null, code: parsed.code, message: parsed.message };
+  const phase = parsed.state.sessions.find((session) => session.sessionId === input.sessionId)?.phase;
+  if (phase === "closed") return { status: "unchanged", proposal: null, events: [], receipt: null };
+  if (phase !== "closeout" && phase !== "reviewed") {
+    return { status: "blocked", proposal: null, events: [], receipt: null, code: "illegal-transition", message: "Session closure requires closeout or reviewed state." };
+  }
+  if (Object.keys(input.sourceHashes).length === 0) {
+    return { status: "blocked", proposal: null, events: [], receipt: null, code: "invalid-request", message: "Session closure requires verified closeout source hashes." };
+  }
+  let events = [...parsed.state.events];
+  const appended = [];
+  for (const to of phase === "closeout" ? ["reviewed", "closed"] : ["closed"]) {
+    const transition = transitionSession(events, { ...input, to });
+    if (transition.status === "blocked") return { status: "blocked", proposal: null, events: [], receipt: null, code: transition.code, message: transition.message };
+    if (transition.status === "applied") {
+      appended.push(transition.event);
+      events = [...transition.state.events];
+    }
+  }
+  return lifecycleProposal({
+    ...input,
+    events: appended,
+    operation: "lifecycle.reviewed-closed",
+    mutationId: `vc4-lifecycle-close-${sha256Hex(appended.map(({ id }) => id).join(":")).slice(0, 24)}`,
+    title: "Close reviewed session",
+    summary: "Record the existing verified closeout approval and close this lifecycle. Canonical owners remain unchanged."
+  });
+}
+function yamlScalar(value) {
+  return JSON.stringify(value);
+}
+function inlineCode(value) {
+  const runs = value.match(/`+/g) ?? [];
+  const fence = "`".repeat(Math.max(1, ...runs.map((run) => run.length + 1)));
+  const padding = value.startsWith("`") || value.endsWith("`") ? " " : "";
+  return `${fence}${padding}${value}${padding}${fence}`;
+}
+function markdownFilename(jsonFilename) {
+  if (!/^[A-Za-z0-9._-]+\.json$/u.test(jsonFilename)) {
+    throw new Error("Managed generation filename is not one safe deterministic JSON filename.");
+  }
+  return `${jsonFilename.slice(0, -5)}.md`;
+}
+function yamlSourceHashes(sourceHashes) {
+  return Object.entries(sourceHashes).sort(([left], [right]) => left.localeCompare(right)).flatMap(([sourceId, hash]) => [
+    `  - source_id: ${yamlScalar(sourceId)}`,
+    `    hash: ${yamlScalar(hash)}`
+  ]);
+}
+function artifact(deterministicFilename, contents, audience, canonStatus) {
+  return {
+    deterministicFilename,
+    contents,
+    contentHash: sha256Hex(contents),
+    audience,
+    canonStatus
+  };
+}
+function renderContextManifestMarkdown(manifest) {
+  if (manifest.schemaVersion !== 1 || manifest.recordKind !== "context-manifest" || manifest.audience !== "dm" || manifest.canonStatus !== "conditional") {
+    throw new Error("Context manifest must be schema-1, DM-only, and conditional.");
+  }
+  if (manifest.sources.length === 0) throw new Error("Context manifest has no cited sources.");
+  const sourceIds = manifest.sources.map(({ id }) => id);
+  if (manifest.provenance.kind !== "cited-vault-sources" || new Set(sourceIds).size !== sourceIds.length || [...sourceIds].sort().join("\n") !== [...manifest.provenance.sourceIds].sort().join("\n") || [...sourceIds].sort().join("\n") !== Object.keys(manifest.sourceHashes).sort().join("\n")) {
+    throw new Error("Context manifest provenance does not match its cited source set.");
+  }
+  for (const source of manifest.sources) {
+    if (manifest.sourceHashes[source.id] !== source.sourceHash) {
+      throw new Error(`Context source hash does not match source ${source.id}.`);
+    }
+  }
+  const deterministicFilename = markdownFilename(manifest.deterministicFilename);
+  const lines = [
+    "---",
+    `title: ${yamlScalar(`Context Manifest - ${manifest.sessionId}`)}`,
+    `schema_version: ${manifest.schemaVersion}`,
+    `record_kind: ${yamlScalar(manifest.recordKind)}`,
+    `id: ${yamlScalar(manifest.id)}`,
+    `deterministic_filename: ${yamlScalar(deterministicFilename)}`,
+    `session_id: ${yamlScalar(manifest.sessionId)}`,
+    `selection_review_id: ${yamlScalar(manifest.selectionReviewId)}`,
+    `lifecycle_state: ${yamlScalar(manifest.lifecycleState)}`,
+    "provenance:",
+    `  kind: ${yamlScalar(manifest.provenance.kind)}`,
+    "  source_ids:",
+    ...manifest.provenance.sourceIds.map((id) => `    - ${yamlScalar(id)}`),
+    "source_hashes:",
+    ...yamlSourceHashes(manifest.sourceHashes),
+    "generator:",
+    `  id: ${yamlScalar(manifest.generator.id)}`,
+    `  version: ${yamlScalar(manifest.generator.version)}`,
+    `generated_at: ${yamlScalar(manifest.generatedAt)}`,
+    `audience: ${yamlScalar(manifest.audience)}`,
+    `canon_status: ${yamlScalar(manifest.canonStatus)}`,
+    `review_status: ${yamlScalar("pending")}`,
+    `review_owner: ${yamlScalar(manifest.reviewOwner)}`,
+    `retention_classification: ${yamlScalar(manifest.retentionClassification)}`,
+    `cleanup_policy: ${yamlScalar(manifest.cleanupPolicy)}`,
+    "---",
+    "",
+    `# Context Manifest - ${manifest.sessionId}`,
+    "",
+    "> Conditional preparation only. This manifest cites inputs; it is not played truth or canon.",
+    "",
+    "## Cited sources",
+    ""
+  ];
+  manifest.sources.forEach((source, index) => {
+    lines.push(
+      `### ${index + 1}. ${inlineCode(source.path)}`,
+      "",
+      `- Source ID: ${inlineCode(source.id)}`,
+      `- Snapshot hash: ${inlineCode(source.sourceHash)}`,
+      `- Authority: ${source.authorityLayer} / ${inlineCode(source.authorityLabel)}`,
+      `- Audience: ${inlineCode(source.audience)}`,
+      `- Canon status: ${inlineCode(source.canonStatus)}`,
+      `- Lifecycle classification: ${inlineCode(source.lifecycleClassification)}`,
+      `- Why included: ${inlineCode(source.whyIncluded)}`,
+      ...source.heading ? [`- Heading: ${inlineCode(source.heading)}`] : [],
+      ...source.blockId ? [`- Block ID: ${inlineCode(source.blockId)}`] : [],
+      ""
+    );
+  });
+  const contents = `${lines.join("\n")}
+`;
+  return artifact(deterministicFilename, contents, "dm", "conditional");
+}
+function renderCloseoutProposalMarkdown(packet) {
+  if (packet.schemaVersion !== 1 || packet.recordKind !== "closeout-packet" || packet.lifecycleState !== "closeout" || packet.audience !== "dm" || packet.canonStatus !== "proposed" || packet.disposition !== "proposal-only" || packet.reviewStatus !== "pending") {
+    throw new Error("Closeout packet must be a pending, DM-only, proposal-only schema-1 packet.");
+  }
+  const expectedReferences = packet.recordReferences.map(({ kind, recordId: recordId2 }) => `${kind}:${recordId2}`);
+  const expectedSourceHashKeys = [
+    `context-manifest:${packet.contextManifestId}`,
+    ...expectedReferences
+  ].sort();
+  if (packet.provenance.kind !== "review-proposal-inputs" || new Set(expectedReferences).size !== expectedReferences.length || [...expectedReferences].sort().join("\n") !== [...packet.provenance.recordIds].sort().join("\n") || expectedSourceHashKeys.join("\n") !== Object.keys(packet.sourceHashes).sort().join("\n")) {
+    throw new Error("Closeout provenance does not match its record references.");
+  }
+  for (const reference of packet.recordReferences) {
+    const key = `${reference.kind}:${reference.recordId}`;
+    if (packet.sourceHashes[key] !== reference.sourceHash) {
+      throw new Error(`Closeout source hash does not match ${key}.`);
+    }
+  }
+  if (packet.sourceHashes[`context-manifest:${packet.contextManifestId}`] !== packet.contextManifestHash) {
+    throw new Error("Closeout context-manifest hash does not match its provenance map.");
+  }
+  const deterministicFilename = markdownFilename(packet.deterministicFilename);
+  const lines = [
+    "---",
+    `title: ${yamlScalar(`Closeout Proposal - ${packet.sessionId}`)}`,
+    `schema_version: ${packet.schemaVersion}`,
+    `record_kind: ${yamlScalar(packet.recordKind)}`,
+    `id: ${yamlScalar(packet.id)}`,
+    `deterministic_filename: ${yamlScalar(deterministicFilename)}`,
+    `session_id: ${yamlScalar(packet.sessionId)}`,
+    `lifecycle_state: ${yamlScalar(packet.lifecycleState)}`,
+    `lifecycle_head_hash: ${yamlScalar(packet.lifecycleHeadHash)}`,
+    `context_manifest_id: ${yamlScalar(packet.contextManifestId)}`,
+    `context_manifest_hash: ${yamlScalar(packet.contextManifestHash)}`,
+    "provenance:",
+    `  kind: ${yamlScalar(packet.provenance.kind)}`,
+    "  record_ids:",
+    ...packet.provenance.recordIds.map((id) => `    - ${yamlScalar(id)}`),
+    "source_hashes:",
+    ...yamlSourceHashes(packet.sourceHashes),
+    "generator:",
+    `  id: ${yamlScalar(packet.generator.id)}`,
+    `  version: ${yamlScalar(packet.generator.version)}`,
+    `generated_at: ${yamlScalar(packet.generatedAt)}`,
+    `audience: ${yamlScalar(packet.audience)}`,
+    `canon_status: ${yamlScalar(packet.canonStatus)}`,
+    `disposition: ${yamlScalar(packet.disposition)}`,
+    `review_status: ${yamlScalar(packet.reviewStatus)}`,
+    `review_owner: ${yamlScalar(packet.reviewOwner)}`,
+    `retention_classification: ${yamlScalar(packet.retentionClassification)}`,
+    `cleanup_policy: ${yamlScalar(packet.cleanupPolicy)}`,
+    "---",
+    "",
+    `# Closeout Proposal - ${packet.sessionId}`,
+    "",
+    "> Proposal only. Review or rejection is required; this packet does not rewrite Current State or canon.",
+    "",
+    "## Review inputs",
+    ""
+  ];
+  for (const reference of packet.recordReferences) {
+    lines.push(
+      `- ${inlineCode(reference.kind)} ${inlineCode(reference.recordId)} - snapshot ${inlineCode(reference.sourceHash)}`
+    );
+  }
+  lines.push("", "## Review disposition", "", "- [ ] Approve selected proposal records", "- [ ] Reject", "- [ ] Request re-review", "");
+  const contents = `${lines.join("\n")}
+`;
+  return artifact(deterministicFilename, contents, "dm", "proposed");
+}
+
+// src/table-operations.ts
+var OPTIONAL_TABLE_CAPABILITIES = [
+  "map-viewer",
+  "encounter-tracker",
+  "dice-roller",
+  "audio-queue",
+  "player-handoff"
+];
+var TABLE_ACTION_IDS = [
+  "capture-table-fact",
+  "open-npc",
+  "open-location",
+  "open-map",
+  "inspect-encounter",
+  "start-encounter",
+  "roll",
+  "queue-audio",
+  "reveal-reviewed-handout",
+  "inspect-current-leads",
+  "record-condition",
+  "record-damage",
+  "record-custody",
+  "add-unresolved-question",
+  "report-integration-failure"
+];
+var TABLE_ACTION_DEFINITIONS = [
+  {
+    id: "capture-table-fact",
+    title: "Capture Table Fact",
+    keyboardLabel: "Table: Capture fact",
+    description: "Capture an observed fact as evidence without changing canon.",
+    mutates: true,
+    receiptExpectation: "exactly-one"
+  },
+  {
+    id: "open-npc",
+    title: "Open NPC",
+    keyboardLabel: "Table: Open NPC",
+    description: "Open the explicit current NPC or choose one in the entity navigator.",
+    mutates: false,
+    receiptExpectation: "none"
+  },
+  {
+    id: "open-location",
+    title: "Open Location",
+    keyboardLabel: "Table: Open location",
+    description: "Open the explicit current location or choose one in the entity navigator.",
+    mutates: false,
+    receiptExpectation: "none"
+  },
+  {
+    id: "open-map",
+    title: "Open Map",
+    keyboardLabel: "Table: Open map",
+    description: "Open an explicit map, with a visible native-note fallback when the map viewer is unavailable.",
+    mutates: false,
+    receiptExpectation: "none",
+    optionalCapability: "map-viewer"
+  },
+  {
+    id: "inspect-encounter",
+    title: "Inspect Encounter",
+    keyboardLabel: "Table: Inspect encounter",
+    description: "Inspect an explicit encounter without starting or changing it.",
+    mutates: false,
+    receiptExpectation: "none",
+    optionalCapability: "encounter-tracker"
+  },
+  {
+    id: "start-encounter",
+    title: "Start Encounter",
+    keyboardLabel: "Table: Start encounter",
+    description: "Start an explicitly selected encounter in the active session.",
+    mutates: true,
+    receiptExpectation: "exactly-one",
+    optionalCapability: "encounter-tracker"
+  },
+  {
+    id: "roll",
+    title: "Roll",
+    keyboardLabel: "Table: Roll dice",
+    description: "Open the dice route and execute a player-visible roll.",
+    mutates: false,
+    receiptExpectation: "none",
+    optionalCapability: "dice-roller"
+  },
+  {
+    id: "queue-audio",
+    title: "Queue Audio",
+    keyboardLabel: "Table: Queue audio",
+    description: "Choose and queue an allowlisted audio cue for the active room.",
+    mutates: true,
+    receiptExpectation: "exactly-one",
+    optionalCapability: "audio-queue"
+  },
+  {
+    id: "reveal-reviewed-handout",
+    title: "Reveal Reviewed Handout",
+    keyboardLabel: "Table: Reveal reviewed handout",
+    description: "Reveal only a handout whose review state is current and approved.",
+    mutates: true,
+    receiptExpectation: "exactly-one",
+    optionalCapability: "player-handoff"
+  },
+  {
+    id: "inspect-current-leads",
+    title: "Inspect Current Leads",
+    keyboardLabel: "Table: Inspect current leads",
+    description: "Open the authoritative current-leads surface without choosing campaign direction.",
+    mutates: false,
+    receiptExpectation: "none"
+  },
+  {
+    id: "record-condition",
+    title: "Record Condition",
+    keyboardLabel: "Table: Record condition",
+    description: "Record a condition against an explicitly selected subject in the active session.",
+    mutates: true,
+    receiptExpectation: "exactly-one"
+  },
+  {
+    id: "record-damage",
+    title: "Record Damage",
+    keyboardLabel: "Table: Record damage",
+    description: "Record damage against an explicitly selected subject in the active session.",
+    mutates: true,
+    receiptExpectation: "exactly-one"
+  },
+  {
+    id: "record-custody",
+    title: "Record Custody",
+    keyboardLabel: "Table: Record custody",
+    description: "Record custody without inferring ownership, intent, or consequences.",
+    mutates: true,
+    receiptExpectation: "exactly-one"
+  },
+  {
+    id: "add-unresolved-question",
+    title: "Add Unresolved Question",
+    keyboardLabel: "Table: Add unresolved question",
+    description: "Capture an unresolved question for review without filling in an answer.",
+    mutates: true,
+    receiptExpectation: "exactly-one"
+  },
+  {
+    id: "report-integration-failure",
+    title: "Report Integration Failure",
+    keyboardLabel: "Table: Report integration failure",
+    description: "Record a visible diagnostic when an optional integration does not complete its action.",
+    mutates: true,
+    receiptExpectation: "exactly-one"
+  }
+];
+var MUTATION_PHASES = {
+  "capture-table-fact": ["live", "paused"],
+  "open-npc": null,
+  "open-location": null,
+  "open-map": null,
+  "inspect-encounter": null,
+  "start-encounter": ["ready", "live"],
+  roll: ["ready", "live", "paused"],
+  "queue-audio": ["live"],
+  "reveal-reviewed-handout": ["live"],
+  "inspect-current-leads": null,
+  "record-condition": ["live", "paused"],
+  "record-damage": ["live", "paused"],
+  "record-custody": ["live", "paused", "closeout"],
+  "add-unresolved-question": ["selected", "preflight", "ready", "live", "paused", "closeout"],
+  "report-integration-failure": null
+};
+var SESSION_BOUND_ACTIONS = /* @__PURE__ */ new Set([
+  "capture-table-fact",
+  "start-encounter",
+  "queue-audio",
+  "reveal-reviewed-handout",
+  "record-condition",
+  "record-damage",
+  "record-custody",
+  "add-unresolved-question"
+]);
+var BASE_SCORE = {
+  "capture-table-fact": 70,
+  "open-npc": 50,
+  "open-location": 50,
+  "open-map": 48,
+  "inspect-encounter": 55,
+  "start-encounter": 60,
+  roll: 46,
+  "queue-audio": 42,
+  "reveal-reviewed-handout": 40,
+  "inspect-current-leads": 52,
+  "record-condition": 45,
+  "record-damage": 45,
+  "record-custody": 45,
+  "add-unresolved-question": 60,
+  "report-integration-failure": 10
+};
+var PHASE_BOOSTS = {
+  selected: { "inspect-current-leads": 25, "add-unresolved-question": 15 },
+  preflight: { "open-npc": 25, "open-location": 25, "open-map": 25, "inspect-current-leads": 20 },
+  ready: { "open-map": 20, "inspect-encounter": 25, "start-encounter": 30, roll: 15 },
+  live: {
+    "capture-table-fact": 35,
+    "inspect-encounter": 20,
+    "start-encounter": 30,
+    roll: 25,
+    "queue-audio": 20,
+    "reveal-reviewed-handout": 20,
+    "record-condition": 30,
+    "record-damage": 30,
+    "record-custody": 20,
+    "add-unresolved-question": 30
+  },
+  paused: {
+    "capture-table-fact": 20,
+    "inspect-current-leads": 25,
+    "record-condition": 20,
+    "record-damage": 20,
+    "record-custody": 20,
+    "add-unresolved-question": 30
+  },
+  closeout: { "inspect-current-leads": 20, "record-custody": 20, "add-unresolved-question": 35 }
+};
+var ENTITY_ACTIONS = {
+  npc: ["open-npc", "record-condition", "record-damage", "record-custody"],
+  location: ["open-location", "open-map", "record-custody"],
+  map: ["open-map", "open-location"],
+  encounter: ["inspect-encounter", "start-encounter", "record-condition", "record-damage"],
+  handout: ["reveal-reviewed-handout"],
+  lead: ["inspect-current-leads"],
+  faction: ["inspect-current-leads"],
+  ruling: ["capture-table-fact"]
+};
+var CAPABILITY_LABELS = {
+  "map-viewer": "Map viewer",
+  "encounter-tracker": "Encounter tracker",
+  "dice-roller": "Dice roller",
+  "audio-queue": "Audio queue",
+  "player-handoff": "Player handoff"
+};
+var CONTROL_CHARACTER_PATTERN2 = /[\u0000-\u001f\u007f]/;
+function isSafeText(value, maximumLength = 512) {
+  return typeof value === "string" && value.trim() === value && value.length > 0 && value.length <= maximumLength && !CONTROL_CHARACTER_PATTERN2.test(value);
+}
+function isSafeVaultPath(value) {
+  if (!isSafeText(value, 1024) || value.startsWith("/") || value.includes("\\")) return false;
+  const segments = value.split("/");
+  if (segments.some((segment) => !segment || segment === "." || segment === "..")) return false;
+  return ["1-Campaign", "2-World", "3-Library", "9-System"].includes(segments[0] ?? "");
+}
+function isValidSessionRoom(value) {
+  if (!isSafeVaultPath(value) || !value.startsWith("1-Campaign/Sessions/")) return false;
+  const lowered = value.toLowerCase();
+  return !lowered.includes("/_future-planning/") && !lowered.endsWith("/future sessions");
+}
+function directEntity(context, type) {
+  const entity = context.currentEntity;
+  return entity?.type === type && isSafeVaultPath(entity.path) ? entity : null;
+}
+function twoStep(openId, openLabel, chooseId, chooseLabel) {
+  return [
+    { id: openId, label: openLabel },
+    { id: chooseId, label: chooseLabel }
+  ];
+}
+function buildSteps(actionId, context, fallback) {
+  const npc = directEntity(context, "npc");
+  const location = directEntity(context, "location");
+  const map = directEntity(context, "map");
+  const encounter = directEntity(context, "encounter");
+  const handout = directEntity(context, "handout");
+  switch (actionId) {
+    case "capture-table-fact":
+      return twoStep("open-fact-form", "Open fact capture", "submit-fact", "Submit evidence record");
+    case "open-npc":
+      return npc ? [{ id: "open-current-npc", label: "Open current NPC", targetPath: npc.path }] : twoStep("open-entity-navigator", "Open entity navigator", "choose-npc", "Choose an NPC");
+    case "open-location":
+      return location ? [{ id: "open-current-location", label: "Open current location", targetPath: location.path }] : twoStep("open-entity-navigator", "Open entity navigator", "choose-location", "Choose a location");
+    case "open-map":
+      if (fallback) {
+        return map ? [{ id: "open-map-note", label: "Open map note without viewer", targetPath: map.path }] : twoStep("open-map-registry", "Open map registry without viewer", "choose-map-note", "Choose a map note");
+      }
+      return map ? [{ id: "open-current-map", label: "Open current map", targetPath: map.path }] : twoStep("open-map-registry", "Open map registry", "choose-map", "Choose a map");
+    case "inspect-encounter":
+      if (fallback) {
+        return encounter ? [{ id: "open-encounter-note", label: "Open encounter note without tracker", targetPath: encounter.path }] : twoStep("open-combat-dashboard", "Open combat dashboard without tracker", "choose-encounter-note", "Choose an encounter note");
+      }
+      return encounter ? [{ id: "inspect-current-encounter", label: "Inspect current encounter", targetPath: encounter.path }] : twoStep("open-combat-dashboard", "Open combat dashboard", "choose-encounter", "Choose an encounter");
+    case "start-encounter":
+      return encounter ? [{ id: "start-current-encounter", label: "Start current encounter", targetPath: encounter.path }] : twoStep("choose-encounter", "Choose an encounter", "confirm-start-encounter", "Confirm encounter start");
+    case "roll":
+      return twoStep("open-dice-tray", "Open dice tray", "execute-roll", "Execute roll");
+    case "queue-audio":
+      return twoStep("choose-audio-cue", "Choose allowlisted audio cue", "confirm-audio-queue", "Queue cue");
+    case "reveal-reviewed-handout":
+      return handout?.reviewState === "reviewed" ? [{ id: "confirm-handout-reveal", label: "Confirm reviewed handout reveal", targetPath: handout.path }] : twoStep("open-reviewed-handout-picker", "Open reviewed handout picker", "choose-and-reveal-handout", "Choose and reveal reviewed handout");
+    case "inspect-current-leads":
+      return [{ id: "open-current-leads", label: "Open current leads" }];
+    case "record-condition":
+      return twoStep("open-condition-form", "Open condition form", "submit-condition", "Record condition");
+    case "record-damage":
+      return twoStep("open-damage-form", "Open damage form", "submit-damage", "Record damage");
+    case "record-custody":
+      return twoStep("open-custody-form", "Open custody form", "submit-custody", "Record custody");
+    case "add-unresolved-question":
+      return twoStep("open-question-form", "Open unresolved-question form", "submit-question", "Record unresolved question");
+    case "report-integration-failure":
+      return twoStep("open-integration-report", "Open integration failure report", "submit-integration-report", "Record diagnostic receipt");
+  }
+}
+function phaseBlockReason(action, phase) {
+  const allowed = MUTATION_PHASES[action.id];
+  if (allowed === null || allowed.includes(phase)) return null;
+  if (phase === "paused" && action.id === "start-encounter") {
+    return "Resume the active session before starting an encounter.";
+  }
+  return `${action.title} is unavailable during the ${phase} lifecycle phase; move the session to an allowed phase first.`;
+}
+function sessionBlockReason(context) {
+  if (!isSafeText(context.activeSessionId, 192)) {
+    return "Set an explicit active session before using this session-bound action.";
+  }
+  if (!isValidSessionRoom(context.activeRoomPath)) {
+    return "Set Active Session Room to a valid path below 1-Campaign/Sessions before using this action.";
+  }
+  return null;
+}
+function capabilityGate(action, context) {
+  const capabilityId = action.optionalCapability;
+  if (!capabilityId) return null;
+  const label = CAPABILITY_LABELS[capabilityId];
+  const capability = context.capabilities[capabilityId];
+  if (!capability) {
+    return {
+      state: "blocked",
+      executionMode: "none",
+      reason: `${label} has no health record. Run Operations Health and explicitly enable or disable the capability.`,
+      fallback: false
+    };
+  }
+  if (!capability.enabled) {
+    return {
+      state: "blocked",
+      executionMode: "none",
+      reason: `${label} is disabled in Control Plane settings. Enable it explicitly before using this route.`,
+      fallback: false
+    };
+  }
+  if (capability.availability === "available") return null;
+  const diagnostic = isSafeText(capability.diagnostic ?? null, 512) ? ` ${capability.diagnostic}` : " No integration diagnostic was provided.";
+  if (action.id === "open-map" || action.id === "inspect-encounter") {
+    return {
+      state: "degraded",
+      executionMode: "explicit-fallback",
+      reason: `${label} is unavailable.${diagnostic} This route will visibly use the native note fallback.`,
+      fallback: true
+    };
+  }
+  return {
+    state: "blocked",
+    executionMode: "none",
+    reason: `${label} is unavailable.${diagnostic} Run Operations Health or report the integration failure; no success will be recorded.`,
+    fallback: false
+  };
+}
+function reviewBlockReason(action, context) {
+  if (action.id !== "reveal-reviewed-handout") return null;
+  const handout = directEntity(context, "handout");
+  if (!handout || handout.reviewState === "reviewed") return null;
+  return handout.reviewState === "stale" ? "The current handout review is stale. Re-review it before revealing anything to players." : "The current handout is not reviewed. Approve a player-safe handout before revealing it.";
+}
+function availabilityFor(action, context) {
+  const phaseReason = phaseBlockReason(action, context.phase);
+  if (phaseReason) {
+    return { state: "blocked", executionMode: "none", reason: phaseReason, fallback: false };
+  }
+  if (SESSION_BOUND_ACTIONS.has(action.id)) {
+    const sessionReason = sessionBlockReason(context);
+    if (sessionReason) {
+      return { state: "blocked", executionMode: "none", reason: sessionReason, fallback: false };
+    }
+  }
+  const reviewReason = reviewBlockReason(action, context);
+  if (reviewReason) {
+    return { state: "blocked", executionMode: "none", reason: reviewReason, fallback: false };
+  }
+  const capability = capabilityGate(action, context);
+  if (capability) return capability;
+  return {
+    state: "available",
+    executionMode: "direct",
+    reason: "The route is available for the explicit current context.",
+    fallback: false
+  };
+}
+function entityBoost(actionId, context) {
+  const entity = context.currentEntity;
+  if (!entity || !isSafeVaultPath(entity.path)) return 0;
+  return ENTITY_ACTIONS[entity.type]?.includes(actionId) ? 60 : 0;
+}
+function contextIssueBoost(actionId, context) {
+  if (actionId !== "report-integration-failure") return 0;
+  const missingRoom = !isSafeText(context.activeSessionId, 192) || !isValidSessionRoom(context.activeRoomPath);
+  const integrationIssue = OPTIONAL_TABLE_CAPABILITIES.some((id) => {
+    const capability = context.capabilities[id];
+    return capability?.enabled === true && capability.availability === "unavailable";
+  });
+  return missingRoom || integrationIssue ? 70 : 0;
+}
+function scoreFor(action, context, state) {
+  const phaseBoost = PHASE_BOOSTS[context.phase]?.[action.id] ?? 0;
+  const stateAdjustment = state === "blocked" ? -80 : state === "degraded" ? -15 : 0;
+  return BASE_SCORE[action.id] + phaseBoost + entityBoost(action.id, context) + contextIssueBoost(action.id, context) + stateAdjustment;
+}
+function comparePlan(left, right) {
+  if (left.score !== right.score) return right.score - left.score;
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+function rankTableOperations(context) {
+  return TABLE_ACTION_DEFINITIONS.map((action) => {
+    const gate = availabilityFor(action, context);
+    const steps = buildSteps(action.id, context, gate.fallback);
+    if (steps.length < 1 || steps.length > 2) {
+      throw new Error(`${action.id} must have a one- or two-interaction route.`);
+    }
+    if (steps.some((step) => !isSafeText(step.id, 192) || !isSafeText(step.label, 256))) {
+      throw new Error(`${action.id} contains an inaccessible or malformed route step.`);
+    }
+    return {
+      ...action,
+      state: gate.state,
+      executionMode: gate.executionMode,
+      reason: gate.reason,
+      score: scoreFor(action, context, gate.state),
+      deliberateInteractions: steps.length,
+      steps
+    };
+  }).sort(comparePlan);
+}
+function validateTableActionDefinitions(definitions = TABLE_ACTION_DEFINITIONS) {
+  if (definitions.length !== TABLE_ACTION_IDS.length) {
+    throw new Error("Table action definitions must cover every table action ID exactly once.");
+  }
+  const ids = /* @__PURE__ */ new Set();
+  const keyboardLabels = /* @__PURE__ */ new Set();
+  for (const action of definitions) {
+    if (!TABLE_ACTION_IDS.includes(action.id)) throw new Error(`Unknown table action ID: ${action.id}.`);
+    if (ids.has(action.id)) throw new Error(`Duplicate table action ID: ${action.id}.`);
+    if (!isSafeText(action.title, 128) || !isSafeText(action.keyboardLabel, 128) || !isSafeText(action.description, 512)) {
+      throw new Error(`${action.id} must have non-empty, keyboard-readable labels and description.`);
+    }
+    if (keyboardLabels.has(action.keyboardLabel)) {
+      throw new Error(`Duplicate keyboard label: ${action.keyboardLabel}.`);
+    }
+    if (action.mutates !== (action.receiptExpectation === "exactly-one")) {
+      throw new Error(`${action.id} has an inconsistent mutation receipt policy.`);
+    }
+    ids.add(action.id);
+    keyboardLabels.add(action.keyboardLabel);
+  }
+}
+validateTableActionDefinitions();
+
 // src/workflow-ui.ts
 var import_obsidian2 = require("obsidian");
+function restoreDurableFocus(opener, focusKey, closingModal) {
+  window.setTimeout(() => {
+    const active = document.activeElement;
+    const activeModal = active instanceof HTMLElement ? active.closest(".modal") : null;
+    if (activeModal?.isConnected && activeModal !== closingModal) return;
+    const keyedTarget = focusKey ? [...document.querySelectorAll("[data-vc-focus]")].find(
+      (element) => element.dataset.vcFocus === focusKey
+    ) ?? null : null;
+    const target = opener?.isConnected ? opener : keyedTarget;
+    target?.focus({ preventScroll: true });
+  }, 0);
+}
 var WorkflowFormModal = class extends import_obsidian2.Modal {
-  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0) {
+  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0, focusOpener) {
     super(app);
     this.heading = heading;
     this.description = description;
@@ -2711,8 +6155,13 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.submitLabel = submitLabel;
     this.onSubmit = onSubmit;
     this.onDismiss = onDismiss;
+    registerModalFocusTrap(this);
+    this.opener = focusOpener === void 0 ? document.activeElement instanceof HTMLElement ? document.activeElement : null : focusOpener;
+    this.openerFocusKey = this.opener?.dataset.vcFocus ?? null;
     for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
   }
+  opener;
+  openerFocusKey;
   values = {};
   controls = /* @__PURE__ */ new Map();
   submitting = false;
@@ -2797,12 +6246,15 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     window.setTimeout(() => this.modalEl.querySelector("input, textarea, select")?.focus(), 0);
   }
   onClose() {
+    const opener = this.opener;
+    const focusKey = this.openerFocusKey;
     this.onDismiss();
     this.controls.clear();
     this.errorEl = null;
     this.errorId = "";
     this.submitButton = null;
     this.contentEl.empty();
+    restoreDurableFocus(opener, focusKey, this.modalEl);
   }
   async submit() {
     if (this.submitting) return;
@@ -2823,6 +6275,10 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.showError(message);
+      if (this.errorEl?.isConnected) {
+        this.errorEl.tabIndex = -1;
+        this.errorEl.focus({ preventScroll: true });
+      }
       new import_obsidian2.Notice(`Control Plane: ${message}`, 1e4);
     } finally {
       this.submitting = false;
@@ -2868,16 +6324,22 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
   }
 };
 var ProposalReviewModal = class extends import_obsidian2.Modal {
-  constructor(app, proposal, onExecute, onDismiss = () => void 0) {
+  constructor(app, proposal, onExecute, onDismiss = () => void 0, focusOpener) {
     super(app);
     this.proposal = proposal;
     this.onExecute = onExecute;
     this.onDismiss = onDismiss;
+    registerModalFocusTrap(this);
+    this.opener = focusOpener === void 0 ? document.activeElement instanceof HTMLElement ? document.activeElement : null : focusOpener;
+    this.openerFocusKey = this.opener?.dataset.vcFocus ?? null;
   }
+  opener;
+  openerFocusKey;
   submitted = false;
   closed = false;
   previewSnapshot = "";
   errorEl = null;
+  statusEl = null;
   baselineElements = /* @__PURE__ */ new Map();
   evidenceBaselineElements = /* @__PURE__ */ new Map();
   onOpen() {
@@ -2901,6 +6363,11 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
     this.errorEl = this.contentEl.createEl("p", {
       cls: "vc-control-workflow-error",
       attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
+    });
+    this.statusEl = this.contentEl.createEl("p", {
+      cls: "vc-control-proposal-status",
+      text: "Capturing reviewed target and evidence baselines\u2026",
+      attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" }
     });
     const evidenceSources = this.proposal.evidenceSources ?? [];
     if (evidenceSources.length > 0) {
@@ -2933,10 +6400,16 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
       this.baselineElements.set(operation.path, baseline);
       if (operation.kind === "append" && operation.initialContents !== void 0) {
         details.createEl("h4", { text: "Initializer used only if the target is missing" });
-        details.createEl("pre", { text: operation.initialContents });
+        details.createEl("pre", {
+          text: operation.initialContents,
+          attr: { tabindex: "0", "aria-label": `Initializer for ${operation.path}` }
+        });
       }
       details.createEl("h4", { text: operation.kind === "create" ? "New file" : "Append" });
-      details.createEl("pre", { text: operation.contents });
+      details.createEl("pre", {
+        text: operation.contents,
+        attr: { tabindex: "0", "aria-label": `Proposed contents for ${operation.path}` }
+      });
     }
     const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
     const cancel = actions.createEl("button", { text: "Cancel" });
@@ -2952,12 +6425,16 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
     void this.captureBaselines(execute);
   }
   onClose() {
+    const opener = this.opener;
+    const focusKey = this.openerFocusKey;
     this.closed = true;
     this.onDismiss();
     this.errorEl = null;
+    this.statusEl = null;
     this.baselineElements.clear();
     this.evidenceBaselineElements.clear();
     this.contentEl.empty();
+    restoreDurableFocus(opener, focusKey, this.modalEl);
   }
   async execute(button) {
     if (this.submitted) return;
@@ -2975,6 +6452,10 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
       const message = error instanceof Error ? error.message : String(error);
       this.errorEl?.removeAttribute("hidden");
       this.errorEl?.setText(message);
+      if (this.errorEl?.isConnected) {
+        this.errorEl.tabIndex = -1;
+        this.errorEl.focus({ preventScroll: true });
+      }
       new import_obsidian2.Notice(`Control Plane transaction failed: ${message}`, 12e3);
     }
   }
@@ -3014,11 +6495,17 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
       this.previewSnapshot = JSON.stringify(reviewed);
       button.disabled = false;
       button.setAttr("aria-busy", "false");
+      this.statusEl?.setText("Review ready. Target and evidence baselines are captured.");
     } catch (error) {
       if (this.closed) return;
       const message = error instanceof Error ? error.message : String(error);
       this.errorEl?.removeAttribute("hidden");
       this.errorEl?.setText(`Target or evidence baseline capture failed: ${message}`);
+      if (this.errorEl?.isConnected) {
+        this.errorEl.tabIndex = -1;
+        this.errorEl.focus({ preventScroll: true });
+      }
+      this.statusEl?.setText("Review blocked because baseline capture failed.");
       button.disabled = true;
       button.setAttr("aria-busy", "false");
     }
@@ -3092,8 +6579,48 @@ var VIEW_TYPE = "veiled-chicago-control-plane";
 var CURRENT_STATE_PATH = VAULT_PATHS.currentState;
 var CURRENT_LEADS_PATH = VAULT_PATHS.currentLeads;
 var APPROVED_AUDIO_EXTENSIONS = /* @__PURE__ */ new Set(["aac", "flac", "m4a", "mp3", "ogg", "wav", "webm"]);
+var EVIDENCE_LEDGER_ACTIONS = /* @__PURE__ */ new Set([
+  "capture-table-fact",
+  "capture-selection-evidence",
+  "capture-open-question",
+  "capture-ruling",
+  "queue-canon-proposal",
+  "review-evidence",
+  "record-table-state",
+  "report-integration-failure"
+]);
+var SESSION_LIFECYCLE_ACTIONS = /* @__PURE__ */ new Set([
+  "prepare-session",
+  "run-session-preflight",
+  "start-session",
+  "pause-session",
+  "resume-active-session",
+  "end-session"
+]);
+var TABLE_OPERATION_ACTIONS = /* @__PURE__ */ new Set([
+  "open-table-operations",
+  "record-table-state",
+  "queue-audio",
+  "reveal-reviewed-handout",
+  "report-integration-failure"
+]);
+var VC4_GENERATOR = { id: "veiled-chicago-control-plane", version: "4.0.0" };
+var PLAYER_EXPORT_SCRIPT = "9-System/Automation/scripts/session_operations.py";
+var PLAYER_EXPORT_ROOT = ".tmp/player-safe-exports";
+var AI_POLICY_PATH = "9-System/Docs/Vault Operations/AI Context and Tool Policy.md";
+var AI_EVALUATION_CORPUS_PATH = "9-System/Evaluation/Veiled Chicago 4.0/retrieval-ai-corpus.json";
+var MAX_SELECTION_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
+var MAX_REVIEW_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
 var DEFAULT_SETTINGS = {
   automationEnabled: false,
+  evidenceLedgerEnabled: true,
+  sessionLifecycleEnabled: true,
+  tableOperationsEnabled: true,
+  worldStatePropagationEnabled: false,
+  aiWorkbenchEnabled: false,
+  mapIntegrationEnabled: true,
+  audioIntegrationEnabled: true,
+  handoffExportEnabled: true,
   autoProfiles: true,
   openNotesInNewTab: true,
   confirmScriptActions: true,
@@ -3158,6 +6685,46 @@ function stringValue(values, id) {
   const value = values[id];
   return typeof value === "string" ? value : "";
 }
+function frontmatterField(contents, key) {
+  const block = contents.match(/^---\n([\s\S]*?)\n---(?:\n|$)/u)?.[1];
+  if (!block || !/^[A-Za-z0-9_-]+$/u.test(key)) return null;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = block.match(new RegExp(`^${escaped}:\\s*(?:"([^"]*)"|'([^']*)'|(.+?))\\s*$`, "mu"));
+  return match ? (match[1] ?? match[2] ?? match[3] ?? "").trim() : null;
+}
+function lifecycleSessionId(displayName) {
+  const slug = displayName.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!slug || slug.length > 191) throw new Error(`Could not derive a stable lifecycle ID from ${displayName}.`);
+  return slug;
+}
+function commaSeparatedValues(value) {
+  return [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))].sort(
+    (left, right) => left.localeCompare(right)
+  );
+}
+function exactFullReplacementDiff(currentValue, proposedValue) {
+  if (currentValue === proposedValue) throw new Error("The proposed value is byte-identical to the current value.");
+  return JSON.stringify(
+    {
+      format: "vc4-exact-full-replacement-v1",
+      currentSha256: sha256Hex(currentValue),
+      proposedSha256: sha256Hex(proposedValue),
+      currentValue,
+      proposedValue
+    },
+    null,
+    2
+  );
+}
+function strictFrontmatterTrue(value) {
+  return value === true;
+}
+function isFinalReviewStatus(value) {
+  return value === "approved" || value === "rejected" || value === "conflicted" || value === "stale" || value === "superseded";
+}
+function isProposalClaimClass(value) {
+  return value === "observed" || value === "confirmed" || value === "inferred-consequence" || value === "operational";
+}
 function isEventStatus(value) {
   return value === "confirmed" || value === "contested" || value === "unknown";
 }
@@ -3186,8 +6753,11 @@ var ConfirmActionModal = class extends import_obsidian3.Modal {
     this.message = message;
     this.onConfirm = onConfirm;
     this.onDismiss = onDismiss;
+    registerModalFocusTrap(this);
   }
   confirmed = false;
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  openerFocusKey = this.opener?.dataset.vcFocus ?? null;
   onOpen() {
     this.modalEl.addClass("vc-control-confirm-modal");
     const titleId = `vcg-confirm-title-${crypto.randomUUID()}`;
@@ -3212,11 +6782,23 @@ var ConfirmActionModal = class extends import_obsidian3.Modal {
       this.close();
       this.onConfirm();
     });
-    window.setTimeout(() => confirm.focus(), 0);
+    window.setTimeout(() => cancel.focus(), 0);
   }
   onClose() {
+    const opener = this.opener;
+    const focusKey = this.openerFocusKey;
     this.onDismiss(this.confirmed);
     this.contentEl.empty();
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      const activeModal = active instanceof HTMLElement ? active.closest(".modal") : null;
+      if (activeModal?.isConnected && activeModal !== this.modalEl) return;
+      const keyedTarget = focusKey ? [...document.querySelectorAll("[data-vc-focus]")].find(
+        (element) => element.dataset.vcFocus === focusKey
+      ) ?? null : null;
+      const target = opener?.isConnected ? opener : keyedTarget;
+      target?.focus({ preventScroll: true });
+    }, 0);
   }
 };
 var SessionRoomSuggestModal = class extends import_obsidian3.FuzzySuggestModal {
@@ -3979,7 +7561,10 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
       label.createSpan({ cls: "vc-control-run-state", text: run.ok ? "PASS" : "ATTENTION" });
       label.createSpan({ cls: "vc-control-run-title", text: run.title });
       label.createEl("time", { text: new Date(run.timestamp).toLocaleString() });
-      summary.createEl("pre", { text: run.output || "No output." });
+      summary.createEl("pre", {
+        text: run.output || "No output.",
+        attr: { tabindex: "0", "aria-label": `${run.title} automation output` }
+      });
     }
   }
   renderContextPolicy(container) {
@@ -4058,6 +7643,64 @@ var ControlPlaneSettingTab = class extends import_obsidian3.PluginSettingTab {
     containerEl.createEl("p", {
       text: "The plugin never executes commands supplied by notes. Markdown control blocks can reference only compiled action IDs."
     });
+    containerEl.createEl("h3", { text: "Veiled Chicago 4.0 workflow boundaries" });
+    new import_obsidian3.Setting(containerEl).setName("Evidence ledger").setDesc("Enable append-only evidence capture and human review. Capture never mutates canonical owners.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.evidenceLedgerEnabled).onChange(async (value) => {
+        this.plugin.settings.evidenceLedgerEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("Session lifecycle").setDesc("Enable the explicit selected, preflight, ready, live, paused, closeout, reviewed, and closed state machine.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.sessionLifecycleEnabled).onChange(async (value) => {
+        this.plugin.settings.sessionLifecycleEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("Contextual table operations").setDesc("Rank fixed live-table actions by explicit room, entity, lifecycle phase, and capability health.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.tableOperationsEnabled).onChange(async (value) => {
+        this.plugin.settings.tableOperationsEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("Reviewed world-state application").setDesc("Disabled by default. Enable only after a rollback drill; approval and a fresh version match remain mandatory.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.worldStatePropagationEnabled).onChange(async (value) => {
+        this.plugin.settings.worldStatePropagationEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("AI workbench").setDesc("Disabled by default. It remains proposal-only and cannot unlock selection, RUN, canon, or computer control.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.aiWorkbenchEnabled).onChange(async (value) => {
+        this.plugin.settings.aiWorkbenchEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    containerEl.createEl("h3", { text: "Optional local integrations" });
+    new import_obsidian3.Setting(containerEl).setName("Map integration").setDesc("Allow the fixed loopback map target. Disabling it leaves all non-map session workflows available.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.mapIntegrationEnabled).onChange(async (value) => {
+        this.plugin.settings.mapIntegrationEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("Audio integration").setDesc("Allow reviewed local audio queue and recorder routes. No autoplay, upload, or background recording.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.audioIntegrationEnabled).onChange(async (value) => {
+        this.plugin.settings.audioIntegrationEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian3.Setting(containerEl).setName("Player-safe handoff export").setDesc("Allow the fixed local exporter to preview only direct issued whole-party handouts.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.handoffExportEnabled).onChange(async (value) => {
+        this.plugin.settings.handoffExportEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
     new import_obsidian3.Setting(containerEl).setName("Automatic workflow profiles").setDesc("Apply existing vcg-dashboard/session/dossier/data/map/handout classes by path and frontmatter without rewriting notes.").addToggle(
       (toggle) => toggle.setValue(this.plugin.settings.autoProfiles).onChange(async (value) => {
         this.plugin.settings.autoProfiles = value;
@@ -4182,6 +7825,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   pendingProposalModals = /* @__PURE__ */ new Set();
   pendingCommandSearchModals = /* @__PURE__ */ new Set();
   pendingSessionRoomModals = /* @__PURE__ */ new Set();
+  modalChainOpener = null;
   commandSearchRefreshPending = false;
   activationPromise = null;
   webViewerController = null;
@@ -4202,6 +7846,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       isCancelled: () => this.unloading
     });
     await this.loadSettings();
+    await this.recoverActiveSessionRegistry();
     this.registerView(VIEW_TYPE, (leaf) => new ControlPlaneView(leaf, this));
     this.addRibbonIcon("radar", "Open Veiled Chicago Control Plane", () => void this.activateView());
     this.addSettingTab(new ControlPlaneSettingTab(this.app, this));
@@ -4321,6 +7966,14 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
     this.settings = {
       automationEnabled: typeof saved.automationEnabled === "boolean" ? saved.automationEnabled : DEFAULT_SETTINGS.automationEnabled,
+      evidenceLedgerEnabled: typeof saved.evidenceLedgerEnabled === "boolean" ? saved.evidenceLedgerEnabled : DEFAULT_SETTINGS.evidenceLedgerEnabled,
+      sessionLifecycleEnabled: typeof saved.sessionLifecycleEnabled === "boolean" ? saved.sessionLifecycleEnabled : DEFAULT_SETTINGS.sessionLifecycleEnabled,
+      tableOperationsEnabled: typeof saved.tableOperationsEnabled === "boolean" ? saved.tableOperationsEnabled : DEFAULT_SETTINGS.tableOperationsEnabled,
+      worldStatePropagationEnabled: typeof saved.worldStatePropagationEnabled === "boolean" ? saved.worldStatePropagationEnabled : DEFAULT_SETTINGS.worldStatePropagationEnabled,
+      aiWorkbenchEnabled: typeof saved.aiWorkbenchEnabled === "boolean" ? saved.aiWorkbenchEnabled : DEFAULT_SETTINGS.aiWorkbenchEnabled,
+      mapIntegrationEnabled: typeof saved.mapIntegrationEnabled === "boolean" ? saved.mapIntegrationEnabled : DEFAULT_SETTINGS.mapIntegrationEnabled,
+      audioIntegrationEnabled: typeof saved.audioIntegrationEnabled === "boolean" ? saved.audioIntegrationEnabled : DEFAULT_SETTINGS.audioIntegrationEnabled,
+      handoffExportEnabled: typeof saved.handoffExportEnabled === "boolean" ? saved.handoffExportEnabled : DEFAULT_SETTINGS.handoffExportEnabled,
       autoProfiles: typeof saved.autoProfiles === "boolean" ? saved.autoProfiles : DEFAULT_SETTINGS.autoProfiles,
       openNotesInNewTab: typeof saved.openNotesInNewTab === "boolean" ? saved.openNotesInNewTab : DEFAULT_SETTINGS.openNotesInNewTab,
       confirmScriptActions: typeof saved.confirmScriptActions === "boolean" ? saved.confirmScriptActions : DEFAULT_SETTINGS.confirmScriptActions,
@@ -4340,7 +7993,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       })),
       recentTransactions: recentTransactions.slice(0, 12),
       proposalReplayIds: Array.isArray(saved.proposalReplayIds) ? saved.proposalReplayIds.filter(
-        (value) => typeof value === "string" && /^vcg-[a-z-]+-\d+-[a-f0-9]{8}$/.test(value)
+        (value) => typeof value === "string" && (/^vcg-[a-z-]+-\d+-[a-f0-9]{8}$/.test(value) || /^vc4-[a-z-]+-[a-f0-9]{24}$/.test(value))
       ).slice(0, 256) : []
     };
     if (!isSafeMapUrl(this.settings.mapUrl)) this.settings.mapUrl = DEFAULT_SETTINGS.mapUrl;
@@ -4610,6 +8263,33 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   getAvailability(action) {
     if (this.runningActions.has(action.id)) return { available: false, reason: "Action is already running." };
     if (action.desktopOnly && !import_obsidian3.Platform.isDesktopApp) return { available: false, reason: "Desktop Obsidian is required." };
+    if (EVIDENCE_LEDGER_ACTIONS.has(action.id) && !this.settings.evidenceLedgerEnabled) {
+      return { available: false, reason: "The append-only Evidence Ledger feature is disabled in Control Plane settings." };
+    }
+    if (SESSION_LIFECYCLE_ACTIONS.has(action.id) && !this.settings.sessionLifecycleEnabled) {
+      return { available: false, reason: "The explicit Session Lifecycle feature is disabled in Control Plane settings." };
+    }
+    if (TABLE_OPERATION_ACTIONS.has(action.id) && !this.settings.tableOperationsEnabled) {
+      return { available: false, reason: "Contextual Table Operations are disabled in Control Plane settings." };
+    }
+    if (action.id === "apply-reviewed-world-state" && !this.settings.worldStatePropagationEnabled) {
+      return {
+        available: false,
+        reason: "Reviewed world-state application is disabled; complete a rollback drill before enabling it."
+      };
+    }
+    if (action.id === "open-ai-workbench" && !this.settings.aiWorkbenchEnabled) {
+      return { available: false, reason: "The proposal-only AI Workbench is disabled in Control Plane settings." };
+    }
+    if ((action.id === "queue-audio" || action.id === "start-audio-recorder") && !this.settings.audioIntegrationEnabled) {
+      return { available: false, reason: "The optional local audio capability is disabled in Control Plane settings." };
+    }
+    if ((action.id === "generate-handoff" || action.id === "reveal-reviewed-handout") && !this.settings.handoffExportEnabled) {
+      return { available: false, reason: "The player-safe handoff capability is disabled in Control Plane settings." };
+    }
+    if (action.id === "open-veiled-map" && !this.settings.mapIntegrationEnabled) {
+      return { available: false, reason: "The optional loopback map capability is disabled in Control Plane settings." };
+    }
     switch (action.kind) {
       case "note":
         return this.fileAt(action.target ?? "") ? { available: true } : { available: false, reason: `Missing note: ${action.target ?? "unknown"}` };
@@ -4622,7 +8302,18 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       case "integration":
         return resolveWebViewerActionUrl(action.id, action.target, this.settings.mapUrl) ? { available: true } : { available: false, reason: "The compiled Web Viewer URL is invalid or outside its allowlist." };
       case "workflow":
-        if (["create-managed-note", "capture-quick-inbox", "set-active-session-room"].includes(action.id)) {
+        if ([
+          "create-managed-note",
+          "capture-quick-inbox",
+          "set-active-session-room",
+          "queue-canon-proposal",
+          "review-evidence",
+          "generate-handoff",
+          "reveal-reviewed-handout",
+          "review-world-state-proposals",
+          "apply-reviewed-world-state",
+          "open-ai-workbench"
+        ].includes(action.id)) {
           return { available: true };
         }
         return this.activeSession() ? { available: true } : { available: false, reason: "Select an explicit active session room first." };
@@ -4766,7 +8457,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         break;
     }
   }
-  async openFile(file) {
+  async openFile(file, preserveWorkspace = false) {
     if (!file) {
       throw new Error("The requested campaign note could not be resolved.");
     }
@@ -4780,7 +8471,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       await this.app.workspace.revealLeaf(existing);
       return;
     }
-    const leaf = this.app.workspace.getLeaf(this.settings.openNotesInNewTab ? "tab" : false);
+    const leaf = this.app.workspace.getLeaf(preserveWorkspace || this.settings.openNotesInNewTab ? "tab" : false);
     await leaf.openFile(file, { active: true });
     await this.app.workspace.revealLeaf(leaf);
   }
@@ -4903,6 +8594,48 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       case "capture-quick-inbox":
         this.openQuickCapture();
         return;
+      case "capture-table-fact":
+        this.openEvidenceCapture({
+          title: "Capture table fact",
+          description: "Record one observed table fact. The append-only record and its receipt do not change canon.",
+          evidenceType: "table-fact",
+          authorityMode: "played-observation",
+          runtimeOrigin: "control-plane:table-fact",
+          payloadLabel: "Verbatim observed fact",
+          defaultAudience: "dm"
+        });
+        return;
+      case "capture-selection-evidence":
+        await this.openSelectionEvidenceCapture();
+        return;
+      case "capture-open-question":
+        this.openEvidenceCapture({
+          title: "Capture open question",
+          description: "Record the unresolved question exactly. No answer or consequence is inferred.",
+          evidenceType: "open-question",
+          authorityMode: "played-observation",
+          runtimeOrigin: "control-plane:open-question",
+          payloadLabel: "Unresolved question",
+          defaultAudience: "dm"
+        });
+        return;
+      case "capture-ruling":
+        this.openEvidenceCapture({
+          title: "Capture ruling",
+          description: "Record the explicit table ruling and who made it. Canonical rules notes remain unchanged.",
+          evidenceType: "ruling",
+          authorityMode: "dm-ruling",
+          runtimeOrigin: "control-plane:ruling",
+          payloadLabel: "Verbatim ruling",
+          defaultAudience: "both"
+        });
+        return;
+      case "queue-canon-proposal":
+        await this.openCanonProposalQueue();
+        return;
+      case "review-evidence":
+        await this.openEvidenceReview();
+        return;
       case "set-active-session-room":
         this.openSessionRoomSelector();
         return;
@@ -4912,6 +8645,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       case "capture-player-declaration":
         this.openDeclarationCapture();
         return;
+      case "select-player-declaration":
+        await this.openDeclarationSelection();
+        return;
       case "generate-session-run":
         await this.proposeSessionRun();
         return;
@@ -4920,6 +8656,61 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         return;
       case "propose-local-transcription":
         this.openTranscriptionRequest();
+        return;
+      case "prepare-session":
+        await this.prepareSelectedSession();
+        return;
+      case "run-session-preflight":
+        await this.runSessionPreflight();
+        return;
+      case "start-session":
+        await this.transitionActiveSession("live", "Start session");
+        await this.openRequiredSessionSurfaces();
+        return;
+      case "pause-session":
+        await this.transitionActiveSession("paused", "Pause session");
+        return;
+      case "resume-active-session":
+        await this.resumeActiveSession();
+        return;
+      case "end-session":
+        await this.endActiveSession();
+        return;
+      case "generate-handoff":
+        await this.openPlayerHandoff("generate");
+        return;
+      case "open-table-operations":
+        await this.openTableOperations();
+        return;
+      case "record-table-state":
+        this.openTableStateCapture();
+        return;
+      case "queue-audio":
+        this.openAudioQueue();
+        return;
+      case "reveal-reviewed-handout":
+        await this.openPlayerHandoff("reveal");
+        return;
+      case "report-integration-failure":
+        this.openEvidenceCapture({
+          title: "Report integration failure",
+          description: "Record the unavailable capability and exact observed failure. This never records fabricated success.",
+          evidenceType: "integration-failure",
+          authorityMode: "played-observation",
+          runtimeOrigin: "control-plane:integration-failure",
+          payloadLabel: "Observed integration failure",
+          defaultAudience: "dm"
+        });
+        return;
+      case "review-world-state-proposals":
+        await this.openFile(this.fileAt(VAULT_PATHS.reviewQueueBase));
+        return;
+      case "apply-reviewed-world-state":
+        throw new Error(
+          "No reviewed world-state application packet is selected. Open Reconciliation Queue and supply an exact fresh approval plus rollback manifest first."
+        );
+      case "open-ai-workbench":
+        await this.openAiWorkbench();
         return;
       default:
         new import_obsidian3.Notice(`Unknown workflow action: ${id}`);
@@ -4985,6 +8776,356 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
             proposalId: this.proposalId("capture")
           })
         );
+      }
+    );
+  }
+  async readOptionalLedger(path) {
+    const candidate = this.app.vault.getAbstractFileByPath(path);
+    if (candidate === null) return null;
+    if (!(candidate instanceof import_obsidian3.TFile)) throw new Error(`Ledger path is not a file: ${path}`);
+    return this.app.vault.read(candidate);
+  }
+  openEvidenceCapture(config) {
+    const active = this.requireActiveSession();
+    this.openWorkflowModal(
+      config.title,
+      config.description,
+      [
+        { id: "actor", label: "Actor", type: "text", required: true, placeholder: "DM, player, or table" },
+        {
+          id: "audience",
+          label: "Audience",
+          type: "select",
+          required: true,
+          value: config.defaultAudience ?? "dm",
+          options: { dm: "DM", players: "Players", both: "Both" }
+        },
+        {
+          id: "payload",
+          label: config.payloadLabel,
+          type: "textarea",
+          required: true,
+          placeholder: config.payloadPlaceholder
+        }
+      ],
+      "Capture evidence",
+      async (values) => {
+        const payload = `${config.payloadPrefix ?? ""}${stringValue(values, "payload")}`;
+        const audience = stringValue(values, "audience");
+        if (!isAudience(audience)) throw new Error("Evidence audience must be dm, players, or both.");
+        const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+        const record = createEvidenceRecord({
+          evidenceType: config.evidenceType,
+          authorityMode: config.authorityMode,
+          audience,
+          actor: stringValue(values, "actor"),
+          sessionOrConcern: active.displayName,
+          source: { runtimeOrigin: config.runtimeOrigin },
+          sourceSnapshotHash: sha256Hex(payload),
+          payloadVerbatim: payload,
+          captureTimestamp: timestamp
+        });
+        const [evidenceJsonl, receiptJsonl] = await Promise.all([
+          this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
+          this.readOptionalLedger(VAULT_PATHS.receiptLedger)
+        ]);
+        const plan = buildCaptureEvidenceMutation({
+          record,
+          currentEvidenceJsonl: evidenceJsonl,
+          currentReceiptJsonl: receiptJsonl,
+          receiptActor: stringValue(values, "actor"),
+          timestamp
+        });
+        await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`);
+      }
+    );
+  }
+  openSelectionEvidenceCapture() {
+    const active = this.requireActiveSession();
+    this.openWorkflowModal(
+      "Capture selection evidence",
+      "Choose exactly one authority mode. Player declarations are recorded verbatim; DM live-handoff mode reads the exact Current State selection and never fabricates player intent.",
+      [
+        {
+          id: "mode",
+          label: "Authority mode",
+          type: "select",
+          required: true,
+          value: "player-declaration",
+          options: {
+            "player-declaration": "player-declaration",
+            "dm-selection-live-handoff": "dm-selection-live-handoff"
+          }
+        },
+        { id: "actor", label: "Actor", type: "text", required: true, placeholder: "Player, table, or DM" },
+        {
+          id: "audience",
+          label: "Audience (player mode)",
+          type: "select",
+          required: true,
+          value: "both",
+          options: { dm: "DM", players: "Players", both: "Both" }
+        },
+        {
+          id: "payload",
+          label: "Verbatim declaration (player mode)",
+          type: "textarea",
+          required: false,
+          placeholder: "Required for player-declaration; ignored for DM live-handoff"
+        }
+      ],
+      "Capture selection evidence",
+      async (values) => {
+        const mode = stringValue(values, "mode");
+        if (mode !== "player-declaration" && mode !== "dm-selection-live-handoff") {
+          throw new Error("Selection authority must be player-declaration or dm-selection-live-handoff.");
+        }
+        const actor = stringValue(values, "actor");
+        const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+        let record;
+        let sourceEvidencePath = null;
+        if (mode === "player-declaration") {
+          const payload = stringValue(values, "payload");
+          const audience = stringValue(values, "audience");
+          if (!payload.trim()) throw new Error("Player-declaration requires verbatim wording.");
+          if (!isAudience(audience)) throw new Error("Selection audience must be dm, players, or both.");
+          record = createEvidenceRecord({
+            evidenceType: "selection",
+            authorityMode: "player-declaration",
+            audience,
+            actor,
+            sessionOrConcern: active.displayName,
+            source: { runtimeOrigin: "control-plane:player-declaration-capture" },
+            sourceSnapshotHash: sha256Hex(payload),
+            payloadVerbatim: payload,
+            captureTimestamp: timestamp
+          });
+        } else {
+          const currentState = this.fileAt(CURRENT_STATE_PATH);
+          if (!currentState) throw new Error(`DM live-handoff selection requires ${CURRENT_STATE_PATH}.`);
+          const contents = await this.app.vault.read(currentState);
+          const metadata = asRecord(this.app.metadataCache.getFileCache(currentState)?.frontmatter);
+          const deployment = frontmatterField(contents, "deployment_mode") ?? (typeof metadata.deployment_mode === "string" ? metadata.deployment_mode.trim() : "");
+          const selectedLead = frontmatterField(contents, "selected_lead") ?? (typeof metadata.selected_lead === "string" ? metadata.selected_lead.trim() : "");
+          const nextSession = parseExplicitNextSession(frontmatterField(contents, "next_session") ?? metadata.next_session);
+          if (deployment !== "dm-selected-from-live-handoff") {
+            throw new Error("Current State deployment_mode is not the exact dm-selected-from-live-handoff authority.");
+          }
+          if (!selectedLead) throw new Error("Current State has no selected_lead for the DM live handoff.");
+          if (nextSession === null || `${VAULT_PATHS.sessionsRoot}/Session ${nextSession}` !== active.roomPath) {
+            throw new Error(`Current State next_session does not match the active room ${active.displayName}.`);
+          }
+          sourceEvidencePath = CURRENT_STATE_PATH;
+          record = createEvidenceRecord({
+            evidenceType: "selection",
+            authorityMode: "dm-selection-live-handoff",
+            audience: "dm",
+            actor,
+            sessionOrConcern: active.displayName,
+            source: { path: CURRENT_STATE_PATH },
+            sourceSnapshotHash: contentHash(contents),
+            payloadVerbatim: selectedLead,
+            captureTimestamp: timestamp
+          });
+        }
+        const [evidenceJsonl, receiptJsonl] = await Promise.all([
+          this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
+          this.readOptionalLedger(VAULT_PATHS.receiptLedger)
+        ]);
+        const plan = buildCaptureEvidenceMutation({
+          record,
+          currentEvidenceJsonl: evidenceJsonl,
+          currentReceiptJsonl: receiptJsonl,
+          receiptActor: actor,
+          timestamp
+        });
+        if (plan.status === "duplicate") {
+          new import_obsidian3.Notice(`Selection evidence ${record.id} is already present; no duplicate was written.`, 7e3);
+          return;
+        }
+        if (!plan.proposal) throw new Error("Selection evidence mutation did not produce a proposal.");
+        const proposal = sourceEvidencePath ? {
+          ...plan.proposal,
+          evidenceSources: [{ path: sourceEvidencePath, contentHash: record.sourceSnapshotHash }]
+        } : plan.proposal;
+        validateProposal(proposal);
+        await this.executeCandidateProposal(proposal);
+      }
+    );
+  }
+  async openEvidenceReview() {
+    const evidenceJsonl = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+    if (!evidenceJsonl) throw new Error(`No evidence exists yet at ${VAULT_PATHS.evidenceLedger}.`);
+    const evidenceRecords = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] }).filter(
+      (record) => record.recordKind === "evidence"
+    );
+    if (evidenceRecords.length === 0) throw new Error("No valid evidence records are available for review.");
+    const reviewsJsonl = await this.readOptionalLedger(VAULT_PATHS.reviewLedger);
+    const reviews = reviewsJsonl ? parseLedgerJsonl(reviewsJsonl, { allowedRecordKinds: ["review", "conflict"] }).filter(
+      (record) => record.recordKind === "review"
+    ) : [];
+    const options = Object.fromEntries(
+      evidenceRecords.map((record) => {
+        const latest = [...reviews].reverse().find((review) => review.evidenceId === record.id);
+        const status = latest?.reviewStatus ?? "pending";
+        return [record.id, `${record.id} \xB7 ${record.authorityMode} \xB7 ${status} \xB7 ${record.payloadVerbatim.slice(0, 72)}`];
+      })
+    );
+    this.openWorkflowModal(
+      "Review evidence",
+      "The selected evidence, source bytes, and prior review set are re-read before the review proposal is executed. Approvals never mutate canon.",
+      [
+        { id: "evidenceId", label: "Evidence record", type: "select", required: true, value: evidenceRecords[0]?.id, options },
+        { id: "status", label: "Review status", type: "select", required: true, value: "approved", options: {
+          approved: "Approved",
+          rejected: "Rejected",
+          conflicted: "Conflicted",
+          stale: "Stale",
+          superseded: "Superseded"
+        } },
+        { id: "reviewer", label: "Reviewer", type: "text", required: true, value: "DM" },
+        { id: "reason", label: "Reason", type: "textarea", required: true, placeholder: "Why this disposition is appropriate" }
+      ],
+      "Review evidence",
+      async (values) => {
+        const evidenceId = stringValue(values, "evidenceId");
+        const status = stringValue(values, "status");
+        if (!isFinalReviewStatus(status)) throw new Error("Review status is invalid.");
+        const currentEvidence = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+        if (!currentEvidence) throw new Error("Evidence ledger disappeared before review.");
+        const currentReviews = await this.readOptionalLedger(VAULT_PATHS.reviewLedger);
+        const target = parseLedgerJsonl(currentEvidence, { allowedRecordKinds: ["evidence"] }).find(
+          (record) => record.recordKind === "evidence" && record.id === evidenceId
+        );
+        if (!target) throw new Error(`Evidence ${evidenceId} is missing or conflicted; review is blocked.`);
+        const currentSourceHash2 = await this.currentEvidenceSourceHash(target);
+        const preview = buildEvidenceReviewPreviewFromJsonl({
+          evidenceId,
+          currentEvidenceJsonl: currentEvidence,
+          currentReviewJsonl: currentReviews,
+          currentSourceSnapshotHash: currentSourceHash2
+        });
+        const plan = buildReviewEvidenceMutation({
+          evidenceId,
+          currentEvidenceJsonl: currentEvidence,
+          currentReviewJsonl: currentReviews,
+          currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+          preview,
+          currentSourceSnapshotHash: currentSourceHash2,
+          reviewStatus: status,
+          reviewer: stringValue(values, "reviewer"),
+          reviewedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          reason: stringValue(values, "reason")
+        });
+        if (plan.status === "duplicate") {
+          new import_obsidian3.Notice(`Evidence ${evidenceId} already has this exact review; no duplicate was written.`, 7e3);
+          return;
+        }
+        if (!plan.proposal) throw new Error("Evidence review mutation did not produce a proposal.");
+        const evidenceSources = [
+          { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(currentEvidence) }
+        ];
+        if (target.source.path) evidenceSources.push({ path: target.source.path, contentHash: currentSourceHash2 });
+        const proposal = { ...plan.proposal, evidenceSources };
+        validateProposal(proposal);
+        this.reviewProposal(proposal);
+      }
+    );
+  }
+  async currentEvidenceSourceHash(record) {
+    if (record.source.path) {
+      const source = this.fileAt(record.source.path);
+      if (!source) throw new Error(`Evidence source is missing: ${record.source.path}`);
+      return contentHash(await this.app.vault.read(source));
+    }
+    return record.sourceSnapshotHash;
+  }
+  async openCanonProposalQueue() {
+    const evidenceJsonl = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+    if (!evidenceJsonl) throw new Error("Queueing a canon proposal requires at least one evidence record.");
+    const evidence = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] }).filter(
+      (record) => record.recordKind === "evidence"
+    );
+    if (evidence.length === 0) throw new Error("No non-conflicted evidence is available for a canon proposal.");
+    const options = Object.fromEntries(evidence.map((record) => [record.id, `${record.id} \xB7 ${record.evidenceType} \xB7 ${record.payloadVerbatim.slice(0, 72)}`]));
+    this.openWorkflowModal(
+      "Queue canon proposal",
+      "Select approved evidence and provide the complete proposed file bytes. The target file is rechecked as evidence; it is never mutated by this command.",
+      [
+        { id: "evidenceIds", label: "Evidence IDs (comma-separated)", type: "text", required: true, placeholder: evidence.slice(0, 3).map((record) => record.id).join(", ") },
+        { id: "targetPath", label: "Canonical owner path", type: "text", required: true, placeholder: "2-World/Chicago/..." },
+        { id: "proposedValue", label: "Complete proposed file contents", type: "textarea", required: true },
+        { id: "backlinks", label: "Affected backlinks (comma-separated)", type: "text", required: false },
+        { id: "claimClass", label: "Claim class", type: "select", required: true, value: "confirmed", options: {
+          observed: "Observed",
+          confirmed: "Confirmed",
+          "inferred-consequence": "Inferred consequence",
+          operational: "Operational"
+        } },
+        { id: "actor", label: "Proposer", type: "text", required: true, value: "DM" }
+      ],
+      "Review canon proposal",
+      async (values) => {
+        const evidenceIds = commaSeparatedValues(stringValue(values, "evidenceIds"));
+        const targetPath = normalizeVaultPath(stringValue(values, "targetPath"));
+        const target = this.fileAt(targetPath);
+        if (!target) throw new Error(`Canonical owner must be an existing file: ${targetPath}`);
+        const proposedValue = stringValue(values, "proposedValue");
+        const claimClass = stringValue(values, "claimClass");
+        if (!isProposalClaimClass(claimClass)) throw new Error("Proposal claim class is invalid.");
+        const currentValue = await this.app.vault.read(target);
+        const currentHash = contentHash(currentValue);
+        const reviewJsonl = await this.readOptionalLedger(VAULT_PATHS.reviewLedger);
+        const reviewRecords = reviewJsonl ? parseLedgerJsonl(reviewJsonl, { allowedRecordKinds: ["review"] }).filter(
+          (record2) => record2.recordKind === "review"
+        ) : [];
+        const evidenceSources = [
+          { path: targetPath, contentHash: currentHash },
+          { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(evidenceJsonl) }
+        ];
+        const records = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence"] }).filter(
+          (record2) => record2.recordKind === "evidence"
+        );
+        for (const evidenceId of evidenceIds) {
+          const record2 = records.find((candidate) => candidate.id === evidenceId);
+          if (!record2) throw new Error(`Evidence ${evidenceId} is missing or conflicted.`);
+          const latest = [...reviewRecords].reverse().find((review) => review.evidenceId === evidenceId);
+          if (!latest || latest.reviewStatus !== "approved") throw new Error(`Evidence ${evidenceId} is not currently approved.`);
+          const sourceHash = await this.currentEvidenceSourceHash(record2);
+          if (sourceHash !== record2.sourceSnapshotHash || latest.sourceSnapshotHashAtReview !== sourceHash) {
+            throw new Error(`Evidence ${evidenceId} changed after review and requires re-review.`);
+          }
+          if (record2.source.path && !evidenceSources.some((source) => source.path === record2.source.path)) {
+            evidenceSources.push({ path: record2.source.path, contentHash: sourceHash });
+          }
+        }
+        if (evidenceIds.length === 0) throw new Error("At least one evidence ID is required.");
+        const record = createCanonProposalRecord({
+          evidenceIds,
+          targetPath,
+          targetVersionHash: currentHash,
+          currentValue,
+          proposedValue,
+          exactDiff: exactFullReplacementDiff(currentValue, proposedValue),
+          affectedBacklinks: commaSeparatedValues(stringValue(values, "backlinks")),
+          claimClass,
+          createdAt: (/* @__PURE__ */ new Date()).toISOString()
+        });
+        const plan = buildQueueCanonProposalMutation({
+          record,
+          currentProposalJsonl: await this.readOptionalLedger(VAULT_PATHS.proposalLedger),
+          currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+          actor: stringValue(values, "actor"),
+          timestamp: (/* @__PURE__ */ new Date()).toISOString()
+        });
+        if (plan.status === "duplicate") {
+          new import_obsidian3.Notice(`Canon proposal ${record.id} is already queued; no duplicate was written.`, 7e3);
+          return;
+        }
+        if (!plan.proposal) throw new Error("Canon proposal mutation did not produce a proposal.");
+        const proposal = { ...plan.proposal, evidenceSources };
+        validateProposal(proposal);
+        this.reviewProposal(proposal);
       }
     );
   }
@@ -5090,6 +9231,55 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
             disposition: stringValue(values, "disposition"),
             timestamp: (/* @__PURE__ */ new Date()).toISOString(),
             proposalId: this.proposalId("declaration")
+          })
+        );
+      }
+    );
+  }
+  async openDeclarationSelection() {
+    const active = this.requireActiveSession();
+    const intakePath = `${active.roomPath}/${active.displayName} Decision Intake.md`;
+    const intake = this.fileAt(intakePath);
+    if (!intake) throw new Error(`Declaration selection requires ${intakePath}.`);
+    const contents = await this.app.vault.read(intake);
+    const declarations = parsePlayerDeclarations(contents);
+    if (declarations.length === 0) {
+      throw new Error("Decision Intake contains no structured declaration IDs to select.");
+    }
+    const options = Object.fromEntries([
+      ["", "Choose one reviewed declaration ID"],
+      ...declarations.map((declaration) => [
+        declaration.id,
+        `${declaration.id} \xB7 ${declaration.disposition} \xB7 ${declaration.speaker ?? "unknown speaker"} \xB7 ${(declaration.wording ?? "unclassified").slice(0, 96)}`
+      ])
+    ]);
+    this.openWorkflowModal(
+      "Select player declaration",
+      "Choose one actual declaration ID from the active room. This appends a reviewed selection receipt; it does not alter wording or choose a direction for the players.",
+      [
+        {
+          id: "declarationId",
+          label: "Declaration ID",
+          description: "Only accepted, combined, delegated, or player-named dispositions can authorize RUN.",
+          type: "select",
+          required: true,
+          value: "",
+          options
+        }
+      ],
+      "Review selection receipt",
+      async (values) => {
+        const currentIntake = this.fileAt(intakePath);
+        if (!currentIntake) throw new Error(`Decision Intake changed or disappeared: ${intakePath}.`);
+        const currentContents = await this.app.vault.read(currentIntake);
+        this.reviewProposal(
+          buildDeclarationSelectionProposal({
+            roomPath: active.roomPath,
+            displayName: active.displayName,
+            declarationId: stringValue(values, "declarationId"),
+            decisionIntakeContents: currentContents,
+            timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+            proposalId: this.proposalId("selection")
           })
         );
       }
@@ -5202,23 +9392,850 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       }
     );
   }
+  async recoverActiveSessionRegistry() {
+    const lifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    if (!lifecycleJsonl) return;
+    const parsed = recoverLifecycleFromJsonl(lifecycleJsonl);
+    if (!parsed.ok) {
+      new import_obsidian3.Notice(`Lifecycle recovery blocked: ${parsed.message}`, 12e3);
+      return;
+    }
+    const active = parsed.restart;
+    if (!active) return;
+    const sessionsRoot = this.app.vault.getAbstractFileByPath(VAULT_PATHS.sessionsRoot);
+    if (!(sessionsRoot instanceof import_obsidian3.TFolder)) {
+      new import_obsidian3.Notice(`Lifecycle ${active.sessionId} is active, but ${VAULT_PATHS.sessionsRoot} is unavailable.`, 12e3);
+      return;
+    }
+    const matching = sessionsRoot.children.filter(
+      (child) => child instanceof import_obsidian3.TFolder && lifecycleSessionId(child.name) === active.sessionId
+    );
+    if (matching.length !== 1 || !matching[0]) {
+      new import_obsidian3.Notice(`Lifecycle ${active.sessionId} is active, but exactly one matching session room is required.`, 12e3);
+      return;
+    }
+    const folder = matching[0];
+    const configured = this.activeSession();
+    if (configured && lifecycleSessionId(configured.displayName) !== active.sessionId) {
+      new import_obsidian3.Notice(
+        `Lifecycle recovery blocked: configured room ${configured.displayName} does not match active ${active.sessionId}.`,
+        12e3
+      );
+      return;
+    }
+    if (!configured) {
+      this.settings.activeSessionRoom = normalizeSessionRoomPath(folder.path);
+      this.settings.activeSessionName = normalizeSessionDisplayName(folder.path, folder.name);
+      await this.saveSettings();
+    }
+  }
+  async currentLifecycleState() {
+    return parseLifecycleJsonl(await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger) ?? "");
+  }
+  async selectionAuthorization(active) {
+    const [evidenceJsonl, reviewsJsonl] = await Promise.all([
+      this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
+      this.readOptionalLedger(VAULT_PATHS.reviewLedger)
+    ]);
+    const evidenceRecords = evidenceJsonl ? parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] }).filter(
+      (record) => record.recordKind === "evidence"
+    ) : [];
+    const sourceHashes = {};
+    for (const record of evidenceRecords) {
+      if (record.source.path) {
+        const source = this.fileAt(record.source.path);
+        if (source) sourceHashes[evidenceSourceIdentity(record.source)] = contentHash(await this.app.vault.read(source));
+      } else {
+        sourceHashes[evidenceSourceIdentity(record.source)] = record.sourceSnapshotHash;
+      }
+    }
+    const actorSet = (mode) => [...new Set(evidenceRecords.filter((record) => record.authorityMode === mode).map((record) => record.actor))].sort();
+    const originPolicy = {
+      "player-declaration": {
+        pathPrefixes: [],
+        runtimeOrigins: ["control-plane:player-declaration-capture"],
+        actors: actorSet("player-declaration")
+      },
+      "dm-selection-live-handoff": {
+        pathPrefixes: [CURRENT_STATE_PATH],
+        runtimeOrigins: [],
+        actors: actorSet("dm-selection-live-handoff")
+      }
+    };
+    const resolution = resolveSelectionAuthorizationFromJsonl({
+      evidenceJsonl,
+      reviewsJsonl,
+      expectedSessionOrConcern: active.displayName,
+      lifecycleSessionId: lifecycleSessionId(active.displayName),
+      currentSourceSnapshotHashes: sourceHashes,
+      originPolicy,
+      now: (/* @__PURE__ */ new Date()).toISOString(),
+      maxEvidenceAgeMs: MAX_SELECTION_AGE_MS,
+      maxReviewAgeMs: MAX_REVIEW_AGE_MS
+    });
+    if (!resolution.ok) throw new Error(`Selection blocked [${resolution.code}]: ${resolution.message}`);
+    return { ...resolution, sourceHashes };
+  }
+  async contextSources(active, selection) {
+    const sources = [];
+    const add = async (path, authorityLayer, audience, canonStatus, lifecycleClassification, whyIncluded) => {
+      const file = this.fileAt(path);
+      if (!file) return;
+      sources.push({
+        path,
+        authorityLayer,
+        sourceHash: contentHash(await this.app.vault.read(file)),
+        modifiedTimeMs: file.stat.mtime,
+        audience,
+        canonStatus,
+        lifecycleClassification,
+        whyIncluded
+      });
+    };
+    await add(CURRENT_STATE_PATH, 3, "dm", "canonical", "current", "Live state and explicit DM live-handoff authority.");
+    await add(VAULT_PATHS.canonDecisions, 2, "dm", "canonical", "current", "Human-confirmed decisions remain above current state.");
+    const currentState = this.fileAt(CURRENT_STATE_PATH);
+    if (currentState) {
+      const frontmatter2 = asRecord(this.app.metadataCache.getFileCache(currentState)?.frontmatter);
+      const latest = wikilinkTarget(frontmatter2.last_played_record);
+      if (latest) {
+        const latestFile = this.app.metadataCache.getFirstLinkpathDest(latest, CURRENT_STATE_PATH);
+        if (latestFile) await add(latestFile.path, 1, "dm", "canonical", "played", "Latest played journal is the highest-authority preparation input.");
+      }
+    }
+    await add(VAULT_PATHS.evidenceLedger, 1, "dm", "proposed", "operational", `Selection evidence ${selection.evidence.id} and review ${selection.review.id}.`);
+    await add(VAULT_PATHS.reviewLedger, 1, "dm", "proposed", "operational", "Human evidence dispositions supporting the selected authority.");
+    if (sources.length === 0) throw new Error("No readable authoritative sources exist for the context manifest.");
+    return sources;
+  }
+  async prepareSelectedSession() {
+    const active = this.requireActiveSession();
+    const selection = await this.selectionAuthorization(active);
+    const currentLifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    const currentReceiptJsonl = await this.readOptionalLedger(VAULT_PATHS.receiptLedger);
+    const timestamp = selection.review.reviewedAt;
+    const transition = buildLifecycleTransitionProposal({
+      currentLifecycleJsonl,
+      currentReceiptJsonl,
+      request: {
+        sessionId: lifecycleSessionId(active.displayName),
+        to: "selected",
+        actor: "DM",
+        timestamp,
+        sourceHashes: selection.sourceHashes,
+        selection: selection.authorization
+      }
+    });
+    if (transition.status === "blocked") throw new Error(`Prepare Session blocked [${transition.code}]: ${transition.message}`);
+    if (transition.status === "unchanged") {
+      const manifest2 = await this.findContextManifest(active, selection.authorization.reviewId);
+      await this.openFile(manifest2);
+      new import_obsidian3.Notice(`${active.displayName} is already prepared; existing context manifest reused.`, 7e3);
+      return;
+    }
+    if (!transition.proposal || transition.events.length === 0) throw new Error("Prepare Session produced no lifecycle proposal.");
+    const sources = await this.contextSources(active, selection);
+    const manifest = buildContextManifest({
+      sessionId: lifecycleSessionId(active.displayName),
+      selectionReviewId: selection.authorization.reviewId,
+      lifecycleState: "selected",
+      sources,
+      generation: {
+        generator: VC4_GENERATOR,
+        generatedAt: timestamp,
+        reviewOwner: "DM",
+        retentionClassification: "session-conditional",
+        cleanupPolicy: "Remove when the session is closed and the packet is retained."
+      }
+    });
+    const rendered = renderContextManifestMarkdown(manifest);
+    const path = `${active.roomPath}/${rendered.deterministicFilename}`;
+    const existing = this.fileAt(path);
+    if (existing && await this.app.vault.read(existing) !== rendered.contents) {
+      throw new Error(`Context manifest collision at ${path}; existing bytes differ.`);
+    }
+    const evidenceSources = sources.map((source) => ({ path: source.path, contentHash: source.sourceHash }));
+    const proposal = {
+      ...transition.proposal,
+      ...existing ? {} : { operations: [...transition.proposal.operations, { kind: "create", path, contents: rendered.contents }] },
+      evidenceSources
+    };
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    await this.openFile(this.fileAt(path));
+    new import_obsidian3.Notice(`${active.displayName} prepared: cited conditional context manifest compiled.`, 7e3);
+  }
+  async runSessionPreflight() {
+    const active = this.requireActiveSession();
+    const sessionId = lifecycleSessionId(active.displayName);
+    const surfacePaths = this.sessionSurfacePaths(active);
+    const plan = buildRequiredSurfacePlan({
+      sessionId,
+      requirements: Object.entries(surfacePaths).map(([role, targetPath]) => ({ role, targetPath }))
+    });
+    const missing = plan.surfaces.filter((surface) => !this.fileAt(surface.targetPath)).map((surface) => surface.targetPath);
+    if (missing.length > 0) throw new Error(`Preflight blocked; missing required surfaces: ${missing.join(", ")}`);
+    const preflight = this.fileAt(`${active.roomPath}/${active.displayName} Preflight.md`);
+    const readiness = this.fileAt(`${active.roomPath}/${active.displayName} Readiness Board.md`);
+    if (!preflight || !readiness) throw new Error("Preflight blocked; checklist surfaces are missing.");
+    const [preflightText, readinessText] = await Promise.all([this.app.vault.read(preflight), this.app.vault.read(readiness)]);
+    const unchecked = [
+      ...preflightText.split("\n").filter((line) => /^\s*-\s*\[\s\]/u.test(line)).map((line) => `Preflight: ${line.trim()}`),
+      ...readinessText.split("\n").filter((line) => /^\s*-\s*\[\s\]/u.test(line)).map((line) => `Readiness: ${line.trim()}`)
+    ];
+    if (unchecked.length > 0) throw new Error(`Preflight blocked; complete these explicit checklist items: ${unchecked.slice(0, 8).join(" | ")}`);
+    const blockedStatuses = [
+      `${active.roomPath}/${active.displayName} RUN.md`,
+      `${active.roomPath}/${active.displayName} Quick Sheet.md`,
+      `${active.roomPath}/${active.displayName} Readiness Board.md`
+    ].flatMap((path) => {
+      const file = this.fileAt(path);
+      const status = file ? asRecord(this.app.metadataCache.getFileCache(file)?.frontmatter).status : null;
+      return typeof status === "string" && /blocked/i.test(status) ? [`${path}: ${status}`] : [];
+    });
+    if (blockedStatuses.length > 0) throw new Error(`Preflight blocked by note status: ${blockedStatuses.join(" | ")}`);
+    const selection = await this.selectionAuthorization(active);
+    const current = await this.currentLifecycleState();
+    if (!current.ok) throw new Error(`Preflight lifecycle ledger is invalid: ${current.message}`);
+    const phase = current.state.sessions.find((session) => session.sessionId === sessionId)?.phase ?? "idle";
+    if (phase === "ready") {
+      await this.openRequiredSessionSurfaces();
+      new import_obsidian3.Notice(`${active.displayName} is already ready; surfaces reused.`, 7e3);
+      return;
+    }
+    if (phase !== "selected" && phase !== "preflight") throw new Error(`Preflight requires selected or preflight state; current state is ${phase}.`);
+    const proposal = buildReadySessionProposal({
+      currentLifecycleJsonl: await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger) ?? "",
+      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      sessionId,
+      actor: "DM",
+      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+      sourceHashes: selection.sourceHashes
+    });
+    if (proposal.status === "blocked") throw new Error(`Preflight blocked [${proposal.code}]: ${proposal.message}`);
+    if (proposal.status === "unchanged" || !proposal.proposal) {
+      await this.openRequiredSessionSurfaces();
+      return;
+    }
+    const preflightEvidenceSources = [
+      { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(await this.readOptionalLedger(VAULT_PATHS.evidenceLedger) ?? "") }
+    ];
+    if (selection.evidence.source.path) preflightEvidenceSources.push({ path: selection.evidence.source.path, contentHash: selection.evidence.sourceSnapshotHash });
+    const reviewed = { ...proposal.proposal, evidenceSources: preflightEvidenceSources };
+    validateProposal(reviewed);
+    await this.executeCandidateProposal(reviewed);
+    await this.openRequiredSessionSurfaces();
+    new import_obsidian3.Notice(`${active.displayName} preflight passed; session is ready.`, 7e3);
+  }
+  sessionSurfacePaths(active) {
+    return {
+      run: `${active.roomPath}/${active.displayName} RUN.md`,
+      "quick-sheet": `${active.roomPath}/${active.displayName} Quick Sheet.md`,
+      "table-log": `${active.roomPath}/${active.displayName} Table Log.md`,
+      people: VAULT_PATHS.npcReference,
+      places: VAULT_PATHS.locationBase,
+      maps: `${active.roomPath}/Assets/Maps/README.md`,
+      operations: `${active.roomPath}/${active.displayName} Control Room.md`
+    };
+  }
+  async openRequiredSessionSurfaces() {
+    const active = this.requireActiveSession();
+    const plan = buildRequiredSurfacePlan({
+      sessionId: lifecycleSessionId(active.displayName),
+      requirements: Object.entries(this.sessionSurfacePaths(active)).map(([role, targetPath]) => ({ role, targetPath }))
+    });
+    const missing = plan.surfaces.filter((surface) => !this.fileAt(surface.targetPath)).map((surface) => surface.targetPath);
+    if (missing.length > 0) throw new Error(`Session workspace blocked; missing required surface(s): ${missing.join(", ")}`);
+    for (const surface of plan.surfaces) await this.openFile(this.fileAt(surface.targetPath), true);
+  }
+  async transitionActiveSession(to, title) {
+    const active = this.requireActiveSession();
+    const sessionId = lifecycleSessionId(active.displayName);
+    const currentLifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    const current = parseLifecycleJsonl(currentLifecycleJsonl ?? "");
+    if (!current.ok) throw new Error(`Lifecycle transition blocked: ${current.message}`);
+    const phase = current.state.sessions.find((session) => session.sessionId === sessionId)?.phase ?? "idle";
+    const selection = to === "live" ? await this.selectionAuthorization(active) : null;
+    const plan = buildLifecycleTransitionProposal({
+      currentLifecycleJsonl,
+      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      request: {
+        sessionId,
+        to,
+        actor: "DM",
+        timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+        ...selection ? { sourceHashes: selection.sourceHashes } : {}
+      }
+    });
+    if (plan.status === "blocked") throw new Error(`${title} blocked [${plan.code}]: ${plan.message}`);
+    if (plan.status === "unchanged") {
+      new import_obsidian3.Notice(`${title}: already ${phase}; no duplicate event was written.`, 7e3);
+      return;
+    }
+    if (!plan.proposal) throw new Error(`${title} produced no lifecycle proposal.`);
+    const transitionEvidenceSources = selection ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(await this.readOptionalLedger(VAULT_PATHS.evidenceLedger) ?? "") }] : [];
+    if (selection?.evidence.source.path) transitionEvidenceSources.push({ path: selection.evidence.source.path, contentHash: selection.evidence.sourceSnapshotHash });
+    const proposal = selection ? { ...plan.proposal, evidenceSources: transitionEvidenceSources } : plan.proposal;
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    new import_obsidian3.Notice(`${title}: ${to}.`, 7e3);
+  }
+  async resumeActiveSession() {
+    const active = this.requireActiveSession();
+    const state = await this.currentLifecycleState();
+    if (!state.ok) throw new Error(`Session recovery blocked: ${state.message}`);
+    const current = state.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName));
+    if (!current) throw new Error(`No lifecycle record exists for ${active.displayName}; prepare it first.`);
+    if (current.phase === "live") {
+      await this.openRequiredSessionSurfaces();
+      new import_obsidian3.Notice(`${active.displayName} resumed after restart; existing live state reused.`, 7e3);
+      return;
+    }
+    if (current.phase !== "paused") throw new Error(`Resume requires paused or live state; current state is ${current.phase}.`);
+    await this.transitionActiveSession("live", "Resume active session");
+    await this.openRequiredSessionSurfaces();
+  }
+  async findContextManifest(active, selectionReviewId) {
+    const folder = this.app.vault.getAbstractFileByPath(active.roomPath);
+    if (!(folder instanceof import_obsidian3.TFolder)) throw new Error(`Session room is missing: ${active.roomPath}`);
+    const matches = [];
+    for (const child of folder.children) {
+      if (!(child instanceof import_obsidian3.TFile) || child.extension !== "md" || !child.basename.startsWith("context-manifest-")) continue;
+      const text = await this.app.vault.read(child);
+      const frontmatter2 = asRecord(this.app.metadataCache.getFileCache(child)?.frontmatter);
+      const recordKind = frontmatterField(text, "record_kind") ?? frontmatter2.record_kind;
+      const session = frontmatterField(text, "session_id") ?? frontmatter2.session_id;
+      const reviewId = frontmatterField(text, "selection_review_id") ?? frontmatter2.selection_review_id;
+      if (recordKind === "context-manifest" && session === lifecycleSessionId(active.displayName) && reviewId === selectionReviewId) matches.push(child);
+    }
+    if (matches.length !== 1 || !matches[0]) throw new Error(`Exactly one current context manifest is required for ${active.displayName}; found ${matches.length}.`);
+    return matches[0];
+  }
+  async endActiveSession() {
+    const active = this.requireActiveSession();
+    const state = await this.currentLifecycleState();
+    if (!state.ok) throw new Error(`Closeout blocked: ${state.message}`);
+    const sessionId = lifecycleSessionId(active.displayName);
+    const current = state.state.sessions.find((session) => session.sessionId === sessionId);
+    if (current?.phase === "closed") {
+      new import_obsidian3.Notice(`${active.displayName} is already closed; no lifecycle event was written.`);
+      return;
+    }
+    if (current?.phase === "closeout" || current?.phase === "reviewed") {
+      this.openSessionCloseoutReview(active);
+      return;
+    }
+    if (!current || current.phase !== "live" && current.phase !== "paused") {
+      throw new Error(`End Session requires live or paused state; current state is ${current?.phase ?? "idle"}.`);
+    }
+    const selection = await this.selectionAuthorization(active);
+    const contextManifest = await this.findContextManifest(active, selection.authorization.reviewId);
+    const contextContents = await this.app.vault.read(contextManifest);
+    const contextFrontmatter = asRecord(this.app.metadataCache.getFileCache(contextManifest)?.frontmatter);
+    const contextId = frontmatterField(contextContents, "id") ?? contextFrontmatter.id;
+    if (typeof contextId !== "string") throw new Error(`Context manifest ${contextManifest.path} has no stable id.`);
+    const evidenceJsonl = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+    const proposalJsonl = await this.readOptionalLedger(VAULT_PATHS.proposalLedger);
+    const evidence = evidenceJsonl ? parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence"] }).filter((record) => record.recordKind === "evidence" && record.sessionOrConcern === active.displayName) : [];
+    const references = evidence.map((record) => ({
+      kind: record.evidenceType === "open-question" ? "open-question" : record.evidenceType === "ruling" ? "ruling" : record.evidenceType === "integration-failure" ? "integration-failure" : "evidence",
+      recordId: record.id,
+      sourceHash: record.fingerprint
+    }));
+    if (proposalJsonl) {
+      const proposals = parseLedgerJsonl(proposalJsonl, { allowedRecordKinds: ["proposal"] }).filter((record) => record.recordKind === "proposal");
+      const evidenceIds = new Set(evidence.map((record) => record.id));
+      for (const proposal2 of proposals) {
+        if (proposal2.evidenceIds.some((id) => evidenceIds.has(id))) references.push({ kind: "canon-proposal", recordId: proposal2.id, sourceHash: proposal2.fingerprint });
+      }
+    }
+    const lifecyclePlan = buildLifecycleTransitionProposal({
+      currentLifecycleJsonl: await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger),
+      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      request: { sessionId, to: "closeout", actor: "DM", timestamp: (/* @__PURE__ */ new Date()).toISOString() }
+    });
+    if (lifecyclePlan.status === "blocked") throw new Error(`Closeout blocked [${lifecyclePlan.code}]: ${lifecyclePlan.message}`);
+    if (lifecyclePlan.status !== "applied" || !lifecyclePlan.proposal || !lifecyclePlan.events[0]) throw new Error("Closeout transition did not produce an event.");
+    const event = lifecyclePlan.events[lifecyclePlan.events.length - 1];
+    const packet = buildCloseoutPacket({
+      sessionId,
+      lifecycleHeadHash: event.eventHash,
+      contextManifestId: contextId,
+      contextManifestHash: contentHash(contextContents),
+      recordReferences: references,
+      generation: {
+        generator: VC4_GENERATOR,
+        generatedAt: event.timestamp,
+        reviewOwner: "DM",
+        retentionClassification: "session-closeout",
+        cleanupPolicy: "Retain until reviewed and canonical promotion decisions are recorded."
+      }
+    });
+    const rendered = renderCloseoutProposalMarkdown(packet);
+    const path = `${active.roomPath}/${rendered.deterministicFilename}`;
+    const existing = this.fileAt(path);
+    if (existing && await this.app.vault.read(existing) !== rendered.contents) throw new Error(`Closeout packet collision at ${path}; existing bytes differ.`);
+    const proposal = {
+      ...lifecyclePlan.proposal,
+      ...existing ? {} : { operations: [...lifecyclePlan.proposal.operations, { kind: "create", path, contents: rendered.contents }] },
+      evidenceSources: [
+        { path: contextManifest.path, contentHash: contentHash(contextContents) },
+        ...evidenceJsonl ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(evidenceJsonl) }] : [],
+        ...proposalJsonl ? [{ path: VAULT_PATHS.proposalLedger, contentHash: contentHash(proposalJsonl) }] : []
+      ]
+    };
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    await this.openFile(this.fileAt(path));
+    new import_obsidian3.Notice(`${active.displayName} entered closeout; proposal packet created without canonical rewrites.`, 8e3);
+  }
+  async openAiWorkbench() {
+    const policy = this.fileAt(AI_POLICY_PATH);
+    if (!policy) throw new Error(`AI policy note is missing: ${AI_POLICY_PATH}`);
+    await this.openFile(policy);
+    new import_obsidian3.Notice(`AI Workbench is proposal-only and local-first. Evaluation corpus: ${AI_EVALUATION_CORPUS_PATH}`, 9e3);
+  }
+  openSessionCloseoutReview(active) {
+    const match = /^1-Campaign\/Sessions\/Session ([1-9]\d*)$/u.exec(active.roomPath);
+    if (!match) throw new Error("Reviewed closeout requires an exact numbered session room.");
+    const session = Number(match[1]);
+    const receiptRoot = `9-System/Recovery/campaign-closeout/session-${session}/`;
+    const receipts = this.app.vault.getFiles().filter((file) => file.path.startsWith(receiptRoot) && file.extension === "json");
+    if (receipts.length === 0) {
+      throw new Error(`Closeout needs a reviewed, sealed and applied transaction with a verified receipt under ${receiptRoot}. Complete ${active.roomPath}/${active.displayName} Promotion Review.md and the Post-Game Shutdown Ritual first. No lifecycle or canonical owner was changed.`);
+    }
+    this.openWorkflowModal(
+      "Close reviewed session",
+      "Select an existing applied closeout receipt. The played journal, table log, named approval, sealed transaction, current owners and recovery backups must verify. Review the exact lifecycle append before executing; this does not apply or promote campaign changes.",
+      [{ id: "receipt", label: "Applied closeout receipt", type: "select", required: true, value: receipts[0]?.path, options: Object.fromEntries(receipts.map((file) => [file.path, file.path])) }],
+      "Verify and review closure",
+      async (values) => {
+        const receiptPath = stringValue(values, "receipt");
+        if (!receipts.some((file) => file.path === receiptPath)) throw new Error("Select one of the displayed closeout receipts.");
+        const verification = await this.verifySessionCloseout(active, session, receiptPath);
+        const plan = buildClosedSessionProposal({
+          currentLifecycleJsonl: await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger),
+          currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+          sessionId: lifecycleSessionId(active.displayName),
+          actor: verification.approvedBy,
+          timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+          sourceHashes: Object.fromEntries(verification.sources.map((source) => [source.path, source.contentHash]))
+        });
+        if (plan.status === "blocked") throw new Error(plan.message);
+        if (plan.status === "unchanged") return;
+        this.reviewProposal({ ...plan.proposal, evidenceSources: verification.sources.filter((source) => !source.path.startsWith(".tmp/")) }, async () => {
+          const current = this.requireActiveSession();
+          if (current.roomPath !== active.roomPath || current.displayName !== active.displayName) throw new Error("Active session changed after closeout review.");
+          const refreshed = await this.verifySessionCloseout(active, session, receiptPath);
+          if (JSON.stringify(refreshed) !== JSON.stringify(verification)) throw new Error("Closeout sources changed after review; preview the closure again.");
+        });
+      }
+    );
+  }
+  async verifySessionCloseout(active, session, receiptPath) {
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Closeout verification requires the local vault filesystem.");
+    const root = adapter.getBasePath();
+    const script = `${root}/9-System/Apps/veiled-chicago-control-plane/scripts/verify-session-closeout.py`;
+    if (!(0, import_node_fs.existsSync)(script)) throw new Error("The maintained closeout verification bridge is missing from the vault mirror.");
+    const python = process.env.PYTHON_BIN || ((0, import_node_fs.existsSync)("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
+    const output = await new Promise((resolve, reject) => {
+      const child = (0, import_node_child_process.execFile)(
+        python,
+        [script, "--vault", root, "--receipt", receiptPath, "--session", String(session), "--room", active.roomPath],
+        { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: this.settings.scriptTimeoutSeconds * 1e3, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+        (error, stdout, stderr) => {
+          this.activeChildren.delete(child);
+          if (this.unloading) {
+            reject(new Error("The Control Plane unloaded during closeout verification."));
+            return;
+          }
+          if (error) {
+            reject(new Error(this.redactLocalOutput(stdout.trim() || stderr.trim() || error.message)));
+            return;
+          }
+          resolve(stdout);
+        }
+      );
+      this.activeChildren.add(child);
+    });
+    const result = asRecord(JSON.parse(output));
+    if (result.schema !== "vcg-session-closeout-verification/v1" || result.ok !== true || result.session_number !== session || result.room_path !== active.roomPath || result.receipt_path !== receiptPath || typeof result.approved_by !== "string" || !result.approved_by.trim() || !Array.isArray(result.evidence_sources) || result.evidence_sources.length < 4) {
+      throw new Error("Closeout verifier returned an invalid or mismatched result.");
+    }
+    const sources = result.evidence_sources.map((value) => {
+      const source = asRecord(value);
+      if (typeof source.path !== "string" || normalizeVaultPath(source.path) !== source.path || typeof source.contentHash !== "string" || !/^[a-f0-9]{64}$/u.test(source.contentHash)) throw new Error("Closeout verifier returned invalid evidence.");
+      return { path: source.path, contentHash: source.contentHash };
+    });
+    if (new Set(sources.map((source) => source.path)).size !== sources.length || !sources.some((source) => source.path === receiptPath)) throw new Error("Closeout verifier omitted or duplicated receipt evidence.");
+    return { approvedBy: result.approved_by, sources };
+  }
+  currentTableEntity() {
+    const activeFile = this.app.workspace.getActiveFile();
+    if (!activeFile) return null;
+    const derived = deriveEntityType(activeFile.path);
+    if (derived === "npc" || derived === "location" || derived === "faction") {
+      return { type: derived, path: activeFile.path };
+    }
+    if (activeFile.path === CURRENT_LEADS_PATH) return { type: "lead", path: activeFile.path };
+    if (activeFile.path.startsWith(`${VAULT_PATHS.handoutsRoot}/`)) {
+      const metadata = asRecord(this.app.metadataCache.getFileCache(activeFile)?.frontmatter);
+      const reviewed = metadata.audience === "players" && metadata.canon_status === "canonical" && metadata.retrieval_scope === "live" && strictFrontmatterTrue(metadata.party_released) && strictFrontmatterTrue(metadata.issued);
+      return { type: "handout", path: activeFile.path, reviewState: reviewed ? "reviewed" : "unreviewed" };
+    }
+    if (activeFile.path.includes("/Assets/Maps/") || ["png", "jpg", "jpeg", "webp", "svg"].includes(activeFile.extension.toLowerCase())) {
+      return { type: "map", path: activeFile.path };
+    }
+    if (/encounter/i.test(activeFile.basename)) return { type: "encounter", path: activeFile.path };
+    if (/ruling/i.test(activeFile.basename)) return { type: "ruling", path: activeFile.path };
+    return { type: "other", path: activeFile.path };
+  }
+  async tableOperationContext() {
+    const active = this.activeSession();
+    const state = await this.currentLifecycleState();
+    let phase = "idle";
+    if (state.ok && active) {
+      phase = state.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName))?.phase ?? "idle";
+    }
+    const audioFiles = this.app.vault.getFiles().filter((file) => APPROVED_AUDIO_EXTENSIONS.has(file.extension.toLowerCase()));
+    const handouts = this.eligiblePlayerHandouts();
+    return {
+      phase,
+      activeSessionId: active ? lifecycleSessionId(active.displayName) : null,
+      activeRoomPath: active?.roomPath ?? null,
+      currentEntity: this.currentTableEntity(),
+      capabilities: {
+        "map-viewer": {
+          enabled: this.settings.mapIntegrationEnabled,
+          availability: "unavailable",
+          diagnostic: "Loopback map server was not probed; the native map-note fallback remains available."
+        },
+        "encounter-tracker": {
+          enabled: true,
+          availability: "unavailable",
+          diagnostic: "No reviewed adapter binds an encounter note to the installed tracker; inspect the native note instead."
+        },
+        "dice-roller": {
+          enabled: true,
+          availability: this.commandAvailable("obsidian-dice-roller:open-view") ? "available" : "unavailable",
+          diagnostic: "The installed Dice Roller command is the bounded route."
+        },
+        "audio-queue": {
+          enabled: this.settings.audioIntegrationEnabled,
+          availability: audioFiles.length > 0 ? "available" : "unavailable",
+          diagnostic: audioFiles.length > 0 ? void 0 : "No allowlisted local audio files were found."
+        },
+        "player-handoff": {
+          enabled: this.settings.handoffExportEnabled,
+          availability: handouts.length > 0 ? "available" : "unavailable",
+          diagnostic: handouts.length > 0 ? void 0 : "No issued whole-party player handout passed the publication contract."
+        }
+      }
+    };
+  }
+  async openTableOperations() {
+    const context = await this.tableOperationContext();
+    const plans = rankTableOperations(context);
+    const planById = new Map(plans.map((plan) => [plan.id, plan]));
+    const actions = plans.map((plan) => ({
+      id: `table-${plan.id}`,
+      title: plan.title,
+      description: `${plan.description} ${plan.reason}`,
+      group: "Live operations",
+      icon: plan.mutates ? "notebook-pen" : "arrow-up-right",
+      kind: "workflow",
+      route: "session",
+      verb: plan.mutates ? "CAPTURE" : "OPEN",
+      keywords: [plan.keyboardLabel, plan.executionMode, plan.state],
+      allowedSources: ["view", "command"]
+    }));
+    let modal;
+    modal = new ControlActionSearchModal(this.app, {
+      actions,
+      favoriteActionIds: [],
+      recentActions: [],
+      opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      getAvailability: (action) => {
+        const plan = planById.get(action.id.slice("table-".length));
+        return plan && plan.state !== "blocked" ? { available: true, reason: plan.reason } : { available: false, reason: plan?.reason ?? "Table route is no longer available." };
+      },
+      onChoose: (action) => {
+        const plan = planById.get(action.id.slice("table-".length));
+        if (plan) void this.executeTableOperation(plan);
+      },
+      onUnavailable: (action, reason) => {
+        new import_obsidian3.Notice(`${action.title}: ${reason}`, 8e3);
+        this.announceToViews(`${action.title} blocked. ${reason}`);
+      },
+      onDismiss: () => this.pendingCommandSearchModals.delete(modal)
+    });
+    this.pendingCommandSearchModals.add(modal);
+    modal.open();
+  }
+  async executeTableOperation(plan) {
+    if (plan.state === "blocked") throw new Error(plan.reason);
+    const target = plan.steps[0]?.targetPath ? this.fileAt(plan.steps[0].targetPath) : null;
+    if (target && ["open-npc", "open-location", "open-map", "inspect-encounter"].includes(plan.id)) {
+      await this.openFile(target);
+      return;
+    }
+    switch (plan.id) {
+      case "capture-table-fact":
+        await this.openEvidenceCapture({ title: "Capture table fact", description: "Record one observed table fact. The append-only record and its receipt do not change canon.", evidenceType: "table-fact", authorityMode: "played-observation", runtimeOrigin: "control-plane:table-fact", payloadLabel: "Verbatim observed fact", defaultAudience: "dm" });
+        return;
+      case "open-npc":
+      case "open-location":
+        await this.executeAction("open-entity-navigator", "view");
+        return;
+      case "open-map":
+        await this.openFile(this.fileAt(VAULT_PATHS.mapRegistry));
+        return;
+      case "inspect-encounter":
+        await this.openFile(this.fileAt(VAULT_PATHS.combatDashboard));
+        return;
+      case "start-encounter":
+        throw new Error("Encounter start is blocked until a reviewed adapter can bind one explicit encounter note; no tracker state was changed.");
+      case "roll":
+        await this.executeAction("open-dice-tray", "view");
+        return;
+      case "queue-audio":
+        this.openAudioQueue();
+        return;
+      case "reveal-reviewed-handout":
+        await this.openPlayerHandoff("reveal");
+        return;
+      case "inspect-current-leads":
+        await this.openFile(this.fileAt(CURRENT_LEADS_PATH));
+        return;
+      case "record-condition":
+      case "record-damage":
+      case "record-custody":
+        this.openTableStateCapture(plan.id.replace("record-", ""));
+        return;
+      case "add-unresolved-question":
+        await this.openEvidenceCapture({ title: "Capture open question", description: "Record the unresolved question exactly. No answer or consequence is inferred.", evidenceType: "open-question", authorityMode: "played-observation", runtimeOrigin: "control-plane:open-question", payloadLabel: "Unresolved question", defaultAudience: "dm" });
+        return;
+      case "report-integration-failure":
+        await this.openEvidenceCapture({ title: "Report integration failure", description: "Record the unavailable capability and exact observed failure. This never records fabricated success.", evidenceType: "integration-failure", authorityMode: "played-observation", runtimeOrigin: "control-plane:integration-failure", payloadLabel: "Observed integration failure", defaultAudience: "dm" });
+        return;
+    }
+  }
+  openTableStateCapture(defaultKind) {
+    const active = this.requireActiveSession();
+    this.openWorkflowModal(
+      "Record condition, damage, or custody",
+      "Capture one explicit subject-state observation. The record remains evidence and emits one receipt; it does not rewrite an entity owner.",
+      [
+        { id: "kind", label: "State kind", type: "select", required: true, value: defaultKind ?? "condition", options: { condition: "Condition", damage: "Damage", custody: "Custody" } },
+        { id: "actor", label: "Actor", type: "text", required: true, value: "DM" },
+        { id: "subject", label: "Subject path or stable name", type: "text", required: true, placeholder: "Explicit subject" },
+        { id: "value", label: "Verbatim state", type: "textarea", required: true }
+      ],
+      "Capture state evidence",
+      async (values) => {
+        const kind = stringValue(values, "kind");
+        if (kind !== "condition" && kind !== "damage" && kind !== "custody") throw new Error("State kind is invalid.");
+        const subject = stringValue(values, "subject");
+        const payload = `${kind}; subject=${subject}; ${stringValue(values, "value")}`;
+        const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+        const record = createEvidenceRecord({ evidenceType: "table-fact", authorityMode: "played-observation", audience: "dm", actor: stringValue(values, "actor"), sessionOrConcern: active.displayName, source: { runtimeOrigin: "control-plane:table-state" }, sourceSnapshotHash: sha256Hex(payload), payloadVerbatim: payload, captureTimestamp: timestamp });
+        const plan = buildCaptureEvidenceMutation({ record, currentEvidenceJsonl: await this.readOptionalLedger(VAULT_PATHS.evidenceLedger), currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger), receiptActor: stringValue(values, "actor"), timestamp });
+        await this.executeLedgerMutationPlan(plan, `Record ${kind} ${record.id}`);
+      }
+    );
+  }
+  eligiblePlayerHandouts() {
+    const root = this.app.vault.getAbstractFileByPath(VAULT_PATHS.handoutsRoot);
+    if (!(root instanceof import_obsidian3.TFolder)) return [];
+    return root.children.filter((child) => child instanceof import_obsidian3.TFile && child.extension.toLowerCase() === "md").filter((file) => {
+      const metadata = asRecord(this.app.metadataCache.getFileCache(file)?.frontmatter);
+      const audience = metadata.audience === "players" || metadata.audience === "both";
+      const scope = metadata.retrieval_scope === "live" || metadata.retrieval_scope === "reference";
+      return audience && metadata.canon_status === "canonical" && scope && strictFrontmatterTrue(metadata.party_released) && strictFrontmatterTrue(metadata.issued);
+    }).sort((left, right) => left.path.localeCompare(right.path));
+  }
+  openAudioQueue() {
+    const files = this.app.vault.getFiles().filter((file) => APPROVED_AUDIO_EXTENSIONS.has(file.extension.toLowerCase())).sort((left, right) => left.path.localeCompare(right.path));
+    if (files.length === 0) {
+      new import_obsidian3.Notice("Audio queue blocked: no allowlisted local audio files exist. No playback was attempted.", 9e3);
+      this.announceToViews("Audio queue blocked; no local audio files were found.");
+      return;
+    }
+    this.openWorkflowModal(
+      "Queue audio",
+      "Queueing appends one receipt and opens the selected local file for manual playback. There is no autoplay or network call.",
+      [{ id: "audio", label: "Audio cue", type: "select", required: true, value: files[0]?.path, options: Object.fromEntries(files.map((file) => [file.path, file.path])) }],
+      "Queue cue",
+      async (values) => {
+        const path = stringValue(values, "audio");
+        const file = this.fileAt(path);
+        if (!file || !APPROVED_AUDIO_EXTENSIONS.has(file.extension.toLowerCase())) throw new Error("Selected audio file is no longer allowlisted.");
+        const resultHash = contentHash(`${file.path}
+${file.stat.size}
+${file.stat.mtime}`);
+        await this.executeOperationalReceipt({ operation: "audio.queue", mutationId: `audio:${sha256Hex(file.path).slice(0, 24)}`, subjectIds: [sha256Hex(file.path)], resultHash, actor: "DM" });
+        await this.openFile(file);
+        new import_obsidian3.Notice(`Audio queued and opened for manual playback: ${file.path}.`, 7e3);
+      }
+    );
+  }
+  async openPlayerHandoff(mode) {
+    const handouts = this.eligiblePlayerHandouts();
+    if (handouts.length === 0) throw new Error("No issued whole-party player handout passed the audience, canon, scope, release, and issued gates.");
+    this.openWorkflowModal(
+      mode === "reveal" ? "Reveal reviewed handout" : "Generate player-safe handoff",
+      "Only a direct child of the central Handouts root with canonical, live, whole-party release metadata is eligible. The exporter verifies links and source hashes before any reveal.",
+      [{ id: "source", label: "Issued handout", type: "select", required: true, value: handouts[0]?.path, options: Object.fromEntries(handouts.map((file) => [file.path, file.path])) }],
+      mode === "reveal" ? "Verify and reveal" : "Generate preview",
+      async (values) => {
+        const sourcePath = stringValue(values, "source");
+        const source = this.eligiblePlayerHandouts().find((file) => file.path === sourcePath);
+        if (!source) throw new Error("The selected handout no longer passes the player-safe publication contract.");
+        const receipt = await this.runPlayerExport(source);
+        await this.executeOperationalReceipt({
+          operation: mode === "reveal" ? "handoff.reveal" : "handoff.generate",
+          mutationId: `handoff:${mode}:${receipt.source_sha256}:${receipt.rendered_sha256}`,
+          subjectIds: [receipt.source_sha256, receipt.rendered_sha256],
+          resultHash: receipt.rendered_sha256,
+          actor: "DM"
+        });
+        if (mode === "reveal") {
+          await this.openFile(source);
+          new import_obsidian3.Notice(`Player-safe preview verified; reviewed handout opened: ${source.path}.`, 8e3);
+        } else {
+          new import_obsidian3.Notice(`Player-safe preview generated and receipt verified for ${source.path}.`, 8e3);
+        }
+      }
+    );
+  }
+  async runPlayerExport(source) {
+    if (!(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Player export requires a local filesystem adapter.");
+    const adapter = this.app.vault.adapter;
+    const root = adapter.getBasePath();
+    const sourceHash = contentHash(await this.app.vault.read(source));
+    const safeStem = source.basename.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!safeStem) throw new Error("The selected handout has no safe deterministic filename stem.");
+    const outputPath = `${PLAYER_EXPORT_ROOT}/${safeStem}-player-preview.md`;
+    const receiptPath = `${outputPath}.receipt.json`;
+    const validateReceipt = async () => {
+      if (!await adapter.exists(receiptPath)) return null;
+      let parsed;
+      try {
+        parsed = JSON.parse(await adapter.read(receiptPath));
+      } catch {
+        throw new Error(`Player export receipt is malformed: ${receiptPath}`);
+      }
+      const value = asRecord(parsed);
+      if (value.schema_version !== 1 || value.artifact_type !== "player-safe-preview" || value.preview_only !== true || value.source_path !== source.path || value.source_sha256 !== sourceHash || typeof value.rendered_sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.rendered_sha256) || typeof value.deterministic_filename !== "string" || value.audience !== "players" || value.canon_status !== "reviewed-source-preview") {
+        throw new Error(`Player export receipt failed its structural or source-hash contract: ${receiptPath}`);
+      }
+      if (!await adapter.exists(outputPath) || contentHash(await adapter.read(outputPath)) !== value.rendered_sha256) {
+        throw new Error(`Player export output is missing or changed: ${outputPath}`);
+      }
+      if (contentHash(await this.app.vault.read(source)) !== sourceHash) {
+        throw new Error(`Player export source changed before verification: ${source.path}`);
+      }
+      return value;
+    };
+    const scriptPath = `${root}/${PLAYER_EXPORT_SCRIPT}`;
+    if (!(0, import_node_fs.existsSync)(scriptPath)) throw new Error(`Player export script is missing: ${PLAYER_EXPORT_SCRIPT}`);
+    await new Promise((resolve, reject) => {
+      let child;
+      child = (0, import_node_child_process.execFile)(
+        "/opt/homebrew/bin/python3",
+        [scriptPath, "--vault", root, "player-export", source.path, "--output", outputPath],
+        { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: this.settings.scriptTimeoutSeconds * 1e3, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+        (error, stdout, stderr) => {
+          this.activeChildren.delete(child);
+          if (this.unloading) {
+            reject(new Error("The Control Plane unloaded before player-safe export completed."));
+            return;
+          }
+          if (error) {
+            reject(new Error(this.redactLocalOutput(stderr.trim() || stdout.trim() || error.message)));
+            return;
+          }
+          resolve();
+        }
+      );
+      this.activeChildren.add(child);
+    });
+    const receipt = await validateReceipt();
+    if (!receipt) throw new Error(`Player export completed without a durable receipt: ${receiptPath}`);
+    return receipt;
+  }
+  async executeOperationalReceipt(input) {
+    const current = await this.readOptionalLedger(VAULT_PATHS.receiptLedger);
+    const records = parseLedgerJsonl(current ?? "", { allowedRecordKinds: ["receipt"] }).filter((record) => record.recordKind === "receipt");
+    const existing = records.find((record) => record.operation === input.operation && record.mutationId === input.mutationId);
+    if (existing) return existing;
+    const receipt = createMutationReceiptRecord({ ...input, timestamp: (/* @__PURE__ */ new Date()).toISOString() });
+    const serialized = serializeLedgerRecord(receipt);
+    const proposal = {
+      id: `vc4-receipt-${sha256Hex(`${input.operation}:${input.mutationId}`).slice(0, 24)}`,
+      title: `Record ${input.operation} receipt`,
+      summary: `Append one visible receipt for ${input.operation}; no canonical file is a mutation target.`,
+      phase: "propose",
+      canonImpact: "none",
+      operations: [{ kind: current === null ? "create" : "append", path: VAULT_PATHS.receiptLedger, contents: serialized }]
+    };
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    return receipt;
+  }
+  async executeLedgerMutationPlan(plan, label) {
+    if (plan.status === "duplicate") {
+      new import_obsidian3.Notice(`${label}: duplicate or already-recorded conflict; no write was made.`, 7e3);
+      this.announceToViews(`${label}: no-op; duplicate evidence was not written.`);
+      return;
+    }
+    if (!plan.proposal) throw new Error(`${label} did not compile a reviewed append proposal.`);
+    await this.executeCandidateProposal(plan.proposal);
+    if (plan.status === "conflict") {
+      new import_obsidian3.Notice(`${label}: conflict recorded and downstream authority remains blocked.`, 1e4);
+      this.announceToViews(`${label}: conflict recorded; no canon unlock occurred.`);
+    }
+  }
+  async executeCandidateProposal(proposal) {
+    const capture = async (path) => {
+      const target = this.app.vault.getAbstractFileByPath(path);
+      if (target instanceof import_obsidian3.TFolder) return buildTargetBaseline(path, "folder", null, null, null);
+      if (!(target instanceof import_obsidian3.TFile)) return buildTargetBaseline(path, "missing", null, null, null);
+      const contents = await this.app.vault.read(target);
+      return buildTargetBaseline(path, "file", contents, target.stat.mtime, target.stat.size);
+    };
+    const [targetBaselines, evidenceBaselines] = await Promise.all([
+      Promise.all(proposal.operations.map((operation) => capture(operation.path))),
+      Promise.all((proposal.evidenceSources ?? []).map((source) => capture(source.path)))
+    ]);
+    const reviewed = { ...proposal, targetBaselines, evidenceBaselines };
+    validateReviewedProposal(reviewed);
+    await this.executeReviewedProposal(reviewed);
+  }
   requireActiveSession() {
     const active = this.activeSession();
     if (!active) throw new Error("Select an explicit active session room first.");
     return active;
   }
-  reviewProposal(proposal) {
+  reviewProposal(proposal, beforeExecute) {
+    const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
     modal = new ProposalReviewModal(
       this.app,
       proposal,
-      (reviewed) => this.executeReviewedProposal(reviewed),
-      () => this.pendingProposalModals.delete(modal)
+      async (reviewed) => {
+        await beforeExecute?.();
+        await this.executeReviewedProposal(reviewed);
+      },
+      () => this.pendingProposalModals.delete(modal),
+      focusOpener
     );
     this.pendingProposalModals.add(modal);
     modal.open();
   }
   openWorkflowModal(heading, description, fields, submitLabel, onSubmit) {
+    const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
     modal = new WorkflowFormModal(
       this.app,
@@ -5226,8 +10243,17 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       description,
       fields,
       submitLabel,
-      onSubmit,
-      () => this.pendingWorkflowModals.delete(modal)
+      async (values) => {
+        const priorOpener = this.modalChainOpener;
+        this.modalChainOpener = focusOpener;
+        try {
+          await onSubmit(values);
+        } finally {
+          this.modalChainOpener = priorOpener;
+        }
+      },
+      () => this.pendingWorkflowModals.delete(modal),
+      focusOpener
     );
     this.pendingWorkflowModals.add(modal);
     modal.open();
@@ -5247,7 +10273,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     const appends = [];
     try {
       if (this.settings.proposalReplayIds.includes(proposal.id)) {
-        throw new Error(`Proposal ${proposal.id} has already executed or attempted execution; create a new proposal to retry.`);
+        throw new Error(`Proposal ${proposal.id} has already executed or has an unsafe rollback state; create a new proposal to retry.`);
       }
       const plan = await Promise.all(proposal.operations.map(async (operation, index) => {
         this.preflightParentFolders(operation.path);
@@ -5306,10 +10332,13 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       if (this.unloading) throw new Error("The plugin unloaded before the transaction receipt was recorded.");
       await this.recordTransaction(proposal, true);
       new import_obsidian3.Notice(`${proposal.title}: applied ${plan.length} reviewed operation(s).`, 7e3);
+      this.announceToViews(
+        `${proposal.title}: applied ${plan.length} reviewed operation(s); transaction ${proposal.id} recorded.`
+      );
     } catch (error) {
       const rollbackErrors = await this.rollbackProposal(createdFiles, appends);
       try {
-        await this.recordTransaction(proposal, false);
+        await this.recordTransaction(proposal, false, rollbackErrors.length > 0);
       } catch (receiptError) {
         rollbackErrors.push(
           `transaction receipt could not be saved: ${receiptError instanceof Error ? receiptError.message : String(receiptError)}`
@@ -5317,6 +10346,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       }
       const message = error instanceof Error ? error.message : String(error);
       const detail = rollbackErrors.length > 0 ? ` Rollback attention: ${rollbackErrors.join("; ")}` : " Rollback completed.";
+      this.announceToViews(`${proposal.title} failed.${detail}`);
       throw new Error(`${message}.${detail}`);
     } finally {
       this.transactionInProgress = false;
@@ -5403,7 +10433,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
     return errors;
   }
-  async recordTransaction(proposal, ok) {
+  async recordTransaction(proposal, ok, lockReplay = false) {
     const record = {
       id: proposal.id,
       title: proposal.title,
@@ -5416,10 +10446,12 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       record,
       ...this.settings.recentTransactions.filter((candidate) => candidate.id !== proposal.id)
     ].slice(0, 12);
-    this.settings.proposalReplayIds = [
-      proposal.id,
-      ...this.settings.proposalReplayIds.filter((candidate) => candidate !== proposal.id)
-    ].slice(0, 256);
+    if (ok || lockReplay) {
+      this.settings.proposalReplayIds = [
+        proposal.id,
+        ...this.settings.proposalReplayIds.filter((candidate) => candidate !== proposal.id)
+      ].slice(0, 256);
+    }
     await this.saveSettings();
   }
   async runScriptAction(action) {

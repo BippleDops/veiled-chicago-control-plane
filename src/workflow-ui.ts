@@ -1,4 +1,5 @@
 import { App, Modal, Notice, Setting, TFile, TFolder } from "obsidian";
+import { registerModalFocusTrap } from "./modal-focus";
 
 import {
   buildTargetBaseline,
@@ -40,7 +41,28 @@ export type WorkflowField =
 
 export type WorkflowValues = Record<string, string | boolean>;
 
+function restoreDurableFocus(
+  opener: HTMLElement | null,
+  focusKey: string | null,
+  closingModal: HTMLElement
+): void {
+  window.setTimeout(() => {
+    const active = document.activeElement;
+    const activeModal = active instanceof HTMLElement ? active.closest<HTMLElement>(".modal") : null;
+    if (activeModal?.isConnected && activeModal !== closingModal) return;
+    const keyedTarget = focusKey
+      ? [...document.querySelectorAll<HTMLElement>("[data-vc-focus]")].find(
+          (element) => element.dataset.vcFocus === focusKey
+        ) ?? null
+      : null;
+    const target = opener?.isConnected ? opener : keyedTarget;
+    target?.focus({ preventScroll: true });
+  }, 0);
+}
+
 export class WorkflowFormModal extends Modal {
+  private readonly opener: HTMLElement | null;
+  private readonly openerFocusKey: string | null;
   private readonly values: WorkflowValues = {};
   private readonly controls = new Map<string, HTMLElement>();
   private submitting = false;
@@ -55,9 +77,17 @@ export class WorkflowFormModal extends Modal {
     private readonly fields: readonly WorkflowField[],
     private readonly submitLabel: string,
     private readonly onSubmit: (values: WorkflowValues) => Promise<void> | void,
-    private readonly onDismiss: () => void = () => undefined
+    private readonly onDismiss: () => void = () => undefined,
+    focusOpener?: HTMLElement | null
   ) {
     super(app);
+    registerModalFocusTrap(this);
+    this.opener = focusOpener === undefined
+      ? document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+      : focusOpener;
+    this.openerFocusKey = this.opener?.dataset.vcFocus ?? null;
     for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
   }
 
@@ -142,12 +172,15 @@ export class WorkflowFormModal extends Modal {
   }
 
   onClose(): void {
+    const opener = this.opener;
+    const focusKey = this.openerFocusKey;
     this.onDismiss();
     this.controls.clear();
     this.errorEl = null;
     this.errorId = "";
     this.submitButton = null;
     this.contentEl.empty();
+    restoreDurableFocus(opener, focusKey, this.modalEl);
   }
 
   private async submit(): Promise<void> {
@@ -169,6 +202,10 @@ export class WorkflowFormModal extends Modal {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.showError(message);
+      if (this.errorEl?.isConnected) {
+        this.errorEl.tabIndex = -1;
+        this.errorEl.focus({ preventScroll: true });
+      }
       new Notice(`Control Plane: ${message}`, 10000);
     } finally {
       this.submitting = false;
@@ -222,10 +259,13 @@ export class WorkflowFormModal extends Modal {
 }
 
 export class ProposalReviewModal extends Modal {
+  private readonly opener: HTMLElement | null;
+  private readonly openerFocusKey: string | null;
   private submitted = false;
   private closed = false;
   private previewSnapshot = "";
   private errorEl: HTMLElement | null = null;
+  private statusEl: HTMLElement | null = null;
   private readonly baselineElements = new Map<string, HTMLElement>();
   private readonly evidenceBaselineElements = new Map<string, HTMLElement>();
 
@@ -233,9 +273,17 @@ export class ProposalReviewModal extends Modal {
     app: App,
     private readonly proposal: MutationProposal,
     private readonly onExecute: (proposal: ReviewedMutationProposal) => Promise<void>,
-    private readonly onDismiss: () => void = () => undefined
+    private readonly onDismiss: () => void = () => undefined,
+    focusOpener?: HTMLElement | null
   ) {
     super(app);
+    registerModalFocusTrap(this);
+    this.opener = focusOpener === undefined
+      ? document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+      : focusOpener;
+    this.openerFocusKey = this.opener?.dataset.vcFocus ?? null;
   }
 
   onOpen(): void {
@@ -262,6 +310,11 @@ export class ProposalReviewModal extends Modal {
     this.errorEl = this.contentEl.createEl("p", {
       cls: "vc-control-workflow-error",
       attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
+    });
+    this.statusEl = this.contentEl.createEl("p", {
+      cls: "vc-control-proposal-status",
+      text: "Capturing reviewed target and evidence baselines…",
+      attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" }
     });
 
     const evidenceSources = this.proposal.evidenceSources ?? [];
@@ -296,10 +349,16 @@ export class ProposalReviewModal extends Modal {
       this.baselineElements.set(operation.path, baseline);
       if (operation.kind === "append" && operation.initialContents !== undefined) {
         details.createEl("h4", { text: "Initializer used only if the target is missing" });
-        details.createEl("pre", { text: operation.initialContents });
+        details.createEl("pre", {
+          text: operation.initialContents,
+          attr: { tabindex: "0", "aria-label": `Initializer for ${operation.path}` }
+        });
       }
       details.createEl("h4", { text: operation.kind === "create" ? "New file" : "Append" });
-      details.createEl("pre", { text: operation.contents });
+      details.createEl("pre", {
+        text: operation.contents,
+        attr: { tabindex: "0", "aria-label": `Proposed contents for ${operation.path}` }
+      });
     }
 
     const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
@@ -317,12 +376,16 @@ export class ProposalReviewModal extends Modal {
   }
 
   onClose(): void {
+    const opener = this.opener;
+    const focusKey = this.openerFocusKey;
     this.closed = true;
     this.onDismiss();
     this.errorEl = null;
+    this.statusEl = null;
     this.baselineElements.clear();
     this.evidenceBaselineElements.clear();
     this.contentEl.empty();
+    restoreDurableFocus(opener, focusKey, this.modalEl);
   }
 
   private async execute(button: HTMLButtonElement): Promise<void> {
@@ -341,6 +404,10 @@ export class ProposalReviewModal extends Modal {
       const message = error instanceof Error ? error.message : String(error);
       this.errorEl?.removeAttribute("hidden");
       this.errorEl?.setText(message);
+      if (this.errorEl?.isConnected) {
+        this.errorEl.tabIndex = -1;
+        this.errorEl.focus({ preventScroll: true });
+      }
       new Notice(`Control Plane transaction failed: ${message}`, 12000);
     }
   }
@@ -384,11 +451,17 @@ export class ProposalReviewModal extends Modal {
       this.previewSnapshot = JSON.stringify(reviewed);
       button.disabled = false;
       button.setAttr("aria-busy", "false");
+      this.statusEl?.setText("Review ready. Target and evidence baselines are captured.");
     } catch (error) {
       if (this.closed) return;
       const message = error instanceof Error ? error.message : String(error);
       this.errorEl?.removeAttribute("hidden");
       this.errorEl?.setText(`Target or evidence baseline capture failed: ${message}`);
+      if (this.errorEl?.isConnected) {
+        this.errorEl.tabIndex = -1;
+        this.errorEl.focus({ preventScroll: true });
+      }
+      this.statusEl?.setText("Review blocked because baseline capture failed.");
       button.disabled = true;
       button.setAttr("aria-busy", "false");
     }

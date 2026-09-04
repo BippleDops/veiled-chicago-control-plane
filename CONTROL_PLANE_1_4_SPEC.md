@@ -2,7 +2,7 @@
 
 ## Intent
 
-Version 1.4 hardens existing operating contracts without adding commands, choosing campaign direction, or expanding the mutation authority. All 56 version 1.3 action IDs remain stable.
+Version 1.4 hardens existing operating contracts without choosing campaign direction or expanding mutation authority. Versions 1.4.0 and 1.4.1 preserve all 56 version 1.3 action IDs; patch 1.4.2 adds one reviewed native declaration-selector workflow for 57 total actions.
 
 ## Command search
 
@@ -26,7 +26,7 @@ Every compiled action has typed `allowedSources` drawn from `view`, `block`, `co
 
 `set-active-session-room` opens a native fuzzy chooser populated only from existing `TFolder` direct children of `1-Campaign/Sessions`.
 
-- Future-planning, archive, nested, missing, and non-folder paths are excluded.
+- Future-planning, archive, the aggregate `1-Campaign/Sessions/Future Sessions` folder, nested, missing, and non-folder paths are excluded.
 - The chosen folder is looked up again and normalized immediately before settings are saved.
 - Stored settings are looked up and normalized again before display and whenever availability, live state, or a workflow consumes them. A stale stored path is labelled unavailable rather than presented as the active room, and remains explicitly clearable.
 - Renaming or deleting a selected folder makes the active-room contract unavailable; filenames and chronology are never inferred.
@@ -38,9 +38,11 @@ Every RUN proposal binds a byte-stable Current State snapshot from `1-Campaign/D
 Player authority:
 
 - Decision Intake is a second bound evidence source.
-- One standalone `vcg:declaration <id>` marker is unambiguous.
-- More than one declaration requires exactly one standalone `vcg:selection <declaration-id>` marker.
-- The selector must name a declaration in the same source. Duplicate declarations, multiple selectors, unknown selectors, and markers in fenced or indented code fail closed.
+- A standalone `vcg:declaration <id>` marker must be followed by its native append record, including speaker, verbatim wording, reviewed disposition, and the exact `Status: Player-authored evidence, not canon.` line.
+- Reviewed dispositions are `accepted`, `combined`, `delegated`, `deferred`, and `player-named`; only `accepted`, `combined`, `delegated`, and `player-named` authorize a RUN.
+- One structurally complete activating declaration is unambiguous. More than one declaration requires a reviewed standalone `vcg:selection <declaration-id>` receipt.
+- Selection receipts are append-only. The latest marker is current direction and prior markers remain audit history; every marker must name a declaration in the same source.
+- Duplicate declaration IDs, missing selection for multiple declarations, malformed or unknown selectors, inactive dispositions, and markers in fenced or indented code fail closed.
 
 DM live-handoff authority:
 
@@ -71,6 +73,16 @@ Patch 1.4.1 preserves all 56 action IDs and removes the Custom Frames dependency
 - All three routes remain integrations, remain available only through their compiled first-party/command/protocol sources, and remain forbidden in Markdown control blocks.
 - The interface-capability registry now names Obsidian Web Viewer as the built-in owner; Custom Frames is no longer required.
 
+## 1.4.2 declaration-selection contract
+
+Patch 1.4.2 adds one reviewed workflow, `select-player-declaration`, without granting note content or automation any new execution authority.
+
+- The native selector reads the active room's actual declaration records and offers their IDs, speakers, dispositions, and bounded verbatim wording; it begins with an empty choice and never chooses on behalf of players.
+- Review appends one standalone `vcg:selection <declaration-id>` receipt with the previous selection, intake snapshot hash, and audit detail. It never replaces earlier declarations or selections.
+- RUN resolution uses the latest selector, binds the selected declaration's exact wording and disposition, and rejects unknown, malformed, duplicate, unclassified, or inactive evidence.
+- `select-player-declaration` is a workflow action and remains unavailable to Markdown `vcg-control` blocks.
+- The active-room chooser and stored-room validation reject the aggregate `Future Sessions` direct child as well as future-planning and archive folders.
+
 ## Acceptance
 
-`npm run verify` must prove strict type checking, source-policy/parser limits, query wiring, session-folder guards, RUN evidence ambiguity failures, fixed Web Viewer URL and singleton-leaf contracts, distributable rebuild, version alignment, and the unchanged 56-action registry.
+`npm run verify` must prove strict type checking, source-policy/parser limits, query wiring, session-folder guards, declaration disposition and append-only selection-history failures, fixed Web Viewer URL and singleton-leaf contracts, distributable rebuild, version alignment, and the 57-action registry.

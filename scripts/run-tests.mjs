@@ -4,13 +4,24 @@ import esbuild from "esbuild";
 
 const testEntries = [
   "tests/action-policy.test.ts",
+  "tests/accessibility-contract.test.ts",
+  "tests/evidence-ledger.test.ts",
+  "tests/session-lifecycle.test.ts",
+  "tests/table-operations.test.ts",
+  "tests/vc4-operations.test.ts",
+  "tests/vc4-rehearsal.test.ts",
+  "tests/world-state.test.ts",
+  "tests/ai-workbench.test.ts",
   "tests/operating.test.ts",
   "tests/navigation.test.ts",
   "tests/entity-navigator.test.ts",
   "tests/ui-contract.test.ts",
   "tests/web-viewer.test.ts",
   "tests/style-contract.test.ts",
-  "tests/process-env.test.ts"
+  "tests/process-env.test.ts",
+  "tests/player-handoff-runtime.test.ts",
+  "tests/modal-focus.test.ts",
+  "tests/session-workflow-runtime.test.ts"
 ];
 
 for (const entryPoint of testEntries) {

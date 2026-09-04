@@ -1,7 +1,7 @@
 # Veiled Chicago Control Plane 1.2 specification
 
-Status: frozen for implementation  
-Date: 2026-08-29  
+Status: frozen for implementation\
+Date: 2026-08-29\
 Target release: `1.2.0`
 
 ## Outcome

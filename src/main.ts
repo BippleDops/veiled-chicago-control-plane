@@ -31,6 +31,7 @@ import {
   type ControlAction
 } from "./actions";
 import { ControlActionSearchModal } from "./command-search";
+import { registerModalFocusTrap } from "./modal-focus";
 import { INTERFACE_CAPABILITIES, capabilityRuntimeStatus } from "./capabilities";
 import {
   buildEntityIndex,
@@ -54,6 +55,7 @@ import {
 } from "./navigation";
 import {
   buildDeclarationProposal,
+  buildDeclarationSelectionProposal,
   buildEventProposal,
   buildManagedNoteProposal,
   buildQuickCaptureProposal,
@@ -64,14 +66,17 @@ import {
   collectRunSelectionEvidence,
   contentMatchesExpected,
   contentHash,
+  buildTargetBaseline,
   CONTEXT_PROFILES,
   MANAGED_NOTE_SCHEMAS,
   normalizeSessionDisplayName,
   normalizeSessionRoomPath,
   normalizeVaultPath,
   parseExplicitNextSession,
+  parsePlayerDeclarations,
   resolveOperationMode,
   targetMatchesBaseline,
+  validateProposal,
   validateControlResult,
   validateReviewedProposal,
   type ControlResult,
@@ -79,6 +84,54 @@ import {
   type MutationProposal,
   type ReviewedMutationProposal
 } from "./operating";
+import {
+  createCanonProposalRecord,
+  createEvidenceRecord,
+  createMutationReceiptRecord,
+  evidenceSourceIdentity,
+  parseLedgerJsonl,
+  serializeLedgerRecord,
+  sha256Hex,
+  type EvidenceAudience,
+  type EvidenceRecord,
+  type EvidenceReviewRecord,
+  type FinalReviewStatus,
+  type MutationReceiptRecord,
+  type ProposalClaimClass,
+  type SelectionAuthorityMode,
+  type SelectionOriginPolicy
+} from "./evidence-ledger";
+import {
+  buildCaptureEvidenceMutation,
+  buildClosedSessionProposal,
+  buildEvidenceReviewPreviewFromJsonl,
+  buildLifecycleTransitionProposal,
+  buildQueueCanonProposalMutation,
+  buildReadySessionProposal,
+  buildReviewEvidenceMutation,
+  renderCloseoutProposalMarkdown,
+  renderContextManifestMarkdown,
+  resolveSelectionAuthorizationFromJsonl,
+  type LedgerMutationPlan,
+  type LifecycleMutationPlan
+} from "./vc4-operations";
+import {
+  buildCloseoutPacket,
+  buildContextManifest,
+  buildRequiredSurfacePlan,
+  parseLifecycleJsonl,
+  recoverLifecycleFromJsonl,
+  type ContextSourceInput,
+  type CloseoutRecordReference,
+  type SessionPhase
+} from "./session-lifecycle";
+import {
+  rankTableOperations,
+  type CurrentTableEntity,
+  type TableActionId,
+  type TableActionPlan,
+  type TableEntityType
+} from "./table-operations";
 import {
   ProposalReviewModal,
   WorkflowFormModal,
@@ -108,9 +161,73 @@ const VIEW_TYPE = "veiled-chicago-control-plane";
 const CURRENT_STATE_PATH = VAULT_PATHS.currentState;
 const CURRENT_LEADS_PATH = VAULT_PATHS.currentLeads;
 const APPROVED_AUDIO_EXTENSIONS = new Set(["aac", "flac", "m4a", "mp3", "ogg", "wav", "webm"]);
+const EVIDENCE_LEDGER_ACTIONS = new Set([
+  "capture-table-fact",
+  "capture-selection-evidence",
+  "capture-open-question",
+  "capture-ruling",
+  "queue-canon-proposal",
+  "review-evidence",
+  "record-table-state",
+  "report-integration-failure"
+]);
+const SESSION_LIFECYCLE_ACTIONS = new Set([
+  "prepare-session",
+  "run-session-preflight",
+  "start-session",
+  "pause-session",
+  "resume-active-session",
+  "end-session"
+]);
+const TABLE_OPERATION_ACTIONS = new Set([
+  "open-table-operations",
+  "record-table-state",
+  "queue-audio",
+  "reveal-reviewed-handout",
+  "report-integration-failure"
+]);
+const VC4_GENERATOR = { id: "veiled-chicago-control-plane", version: "4.0.0" } as const;
+const PLAYER_EXPORT_SCRIPT = "9-System/Automation/scripts/session_operations.py";
+const PLAYER_EXPORT_ROOT = ".tmp/player-safe-exports";
+const AI_POLICY_PATH = "9-System/Docs/Vault Operations/AI Context and Tool Policy.md";
+const AI_EVALUATION_CORPUS_PATH = "9-System/Evaluation/Veiled Chicago 4.0/retrieval-ai-corpus.json";
+const MAX_SELECTION_AGE_MS = 365 * 24 * 60 * 60 * 1_000;
+const MAX_REVIEW_AGE_MS = 365 * 24 * 60 * 60 * 1_000;
+
+interface EvidenceCaptureConfig {
+  readonly title: string;
+  readonly description: string;
+  readonly evidenceType: "table-fact" | "open-question" | "ruling" | "integration-failure";
+  readonly authorityMode: "played-observation" | "dm-ruling";
+  readonly runtimeOrigin: string;
+  readonly payloadLabel: string;
+  readonly payloadPlaceholder?: string;
+  readonly defaultAudience?: EvidenceAudience;
+  readonly payloadPrefix?: string;
+}
+
+interface PlayerExportReceipt {
+  readonly schema_version: 1;
+  readonly artifact_type: "player-safe-preview";
+  readonly preview_only: true;
+  readonly source_path: string;
+  readonly source_sha256: string;
+  readonly rendered_sha256: string;
+  readonly deterministic_filename: string;
+  readonly audience: "players";
+  readonly canon_status: "reviewed-source-preview";
+}
 
 interface ControlPlaneSettings {
   automationEnabled: boolean;
+  evidenceLedgerEnabled: boolean;
+  sessionLifecycleEnabled: boolean;
+  tableOperationsEnabled: boolean;
+  worldStatePropagationEnabled: boolean;
+  aiWorkbenchEnabled: boolean;
+  mapIntegrationEnabled: boolean;
+  audioIntegrationEnabled: boolean;
+  handoffExportEnabled: boolean;
   autoProfiles: boolean;
   openNotesInNewTab: boolean;
   confirmScriptActions: boolean;
@@ -187,6 +304,14 @@ interface PluginManagerCompat {
 
 const DEFAULT_SETTINGS: ControlPlaneSettings = {
   automationEnabled: false,
+  evidenceLedgerEnabled: true,
+  sessionLifecycleEnabled: true,
+  tableOperationsEnabled: true,
+  worldStatePropagationEnabled: false,
+  aiWorkbenchEnabled: false,
+  mapIntegrationEnabled: true,
+  audioIntegrationEnabled: true,
+  handoffExportEnabled: true,
   autoProfiles: true,
   openNotesInNewTab: true,
   confirmScriptActions: true,
@@ -292,6 +417,57 @@ function stringValue(values: WorkflowValues, id: string): string {
   return typeof value === "string" ? value : "";
 }
 
+function frontmatterField(contents: string, key: string): string | null {
+  const block = contents.match(/^---\n([\s\S]*?)\n---(?:\n|$)/u)?.[1];
+  if (!block || !/^[A-Za-z0-9_-]+$/u.test(key)) return null;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = block.match(new RegExp(`^${escaped}:\\s*(?:"([^"]*)"|'([^']*)'|(.+?))\\s*$`, "mu"));
+  return match ? (match[1] ?? match[2] ?? match[3] ?? "").trim() : null;
+}
+
+function lifecycleSessionId(displayName: string): string {
+  const slug = displayName
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug || slug.length > 191) throw new Error(`Could not derive a stable lifecycle ID from ${displayName}.`);
+  return slug;
+}
+
+function commaSeparatedValues(value: string): string[] {
+  return [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))].sort((left, right) =>
+    left.localeCompare(right)
+  );
+}
+
+function exactFullReplacementDiff(currentValue: string, proposedValue: string): string {
+  if (currentValue === proposedValue) throw new Error("The proposed value is byte-identical to the current value.");
+  return JSON.stringify(
+    {
+      format: "vc4-exact-full-replacement-v1",
+      currentSha256: sha256Hex(currentValue),
+      proposedSha256: sha256Hex(proposedValue),
+      currentValue,
+      proposedValue
+    },
+    null,
+    2
+  );
+}
+
+function strictFrontmatterTrue(value: unknown): boolean {
+  return value === true;
+}
+
+function isFinalReviewStatus(value: string): value is FinalReviewStatus {
+  return value === "approved" || value === "rejected" || value === "conflicted" || value === "stale" || value === "superseded";
+}
+
+function isProposalClaimClass(value: string): value is ProposalClaimClass {
+  return value === "observed" || value === "confirmed" || value === "inferred-consequence" || value === "operational";
+}
+
 function isEventStatus(value: string): value is "confirmed" | "contested" | "unknown" {
   return value === "confirmed" || value === "contested" || value === "unknown";
 }
@@ -320,6 +496,8 @@ function successfulActionReceipt(action: ControlAction): { readonly label: strin
 
 class ConfirmActionModal extends Modal {
   private confirmed = false;
+  private readonly opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  private readonly openerFocusKey = this.opener?.dataset.vcFocus ?? null;
 
   constructor(
     app: App,
@@ -328,6 +506,7 @@ class ConfirmActionModal extends Modal {
     private readonly onDismiss: (confirmed: boolean) => void
   ) {
     super(app);
+    registerModalFocusTrap(this);
   }
 
   onOpen(): void {
@@ -354,12 +533,26 @@ class ConfirmActionModal extends Modal {
       this.close();
       this.onConfirm();
     });
-    window.setTimeout(() => confirm.focus(), 0);
+    window.setTimeout(() => cancel.focus(), 0);
   }
 
   onClose(): void {
+    const opener = this.opener;
+    const focusKey = this.openerFocusKey;
     this.onDismiss(this.confirmed);
     this.contentEl.empty();
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      const activeModal = active instanceof HTMLElement ? active.closest<HTMLElement>(".modal") : null;
+      if (activeModal?.isConnected && activeModal !== this.modalEl) return;
+      const keyedTarget = focusKey
+        ? [...document.querySelectorAll<HTMLElement>("[data-vc-focus]")].find(
+            (element) => element.dataset.vcFocus === focusKey
+          ) ?? null
+        : null;
+      const target = opener?.isConnected ? opener : keyedTarget;
+      target?.focus({ preventScroll: true });
+    }, 0);
   }
 }
 
@@ -1202,7 +1395,10 @@ class ControlPlaneView extends ItemView {
       label.createSpan({ cls: "vc-control-run-state", text: run.ok ? "PASS" : "ATTENTION" });
       label.createSpan({ cls: "vc-control-run-title", text: run.title });
       label.createEl("time", { text: new Date(run.timestamp).toLocaleString() });
-      summary.createEl("pre", { text: run.output || "No output." });
+      summary.createEl("pre", {
+        text: run.output || "No output.",
+        attr: { tabindex: "0", "aria-label": `${run.title} automation output` }
+      });
     }
   }
 
@@ -1286,6 +1482,98 @@ class ControlPlaneSettingTab extends PluginSettingTab {
     containerEl.createEl("p", {
       text: "The plugin never executes commands supplied by notes. Markdown control blocks can reference only compiled action IDs."
     });
+
+    containerEl.createEl("h3", { text: "Veiled Chicago 4.0 workflow boundaries" });
+
+    new Setting(containerEl)
+      .setName("Evidence ledger")
+      .setDesc("Enable append-only evidence capture and human review. Capture never mutates canonical owners.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.evidenceLedgerEnabled).onChange(async (value) => {
+          this.plugin.settings.evidenceLedgerEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Session lifecycle")
+      .setDesc("Enable the explicit selected, preflight, ready, live, paused, closeout, reviewed, and closed state machine.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.sessionLifecycleEnabled).onChange(async (value) => {
+          this.plugin.settings.sessionLifecycleEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Contextual table operations")
+      .setDesc("Rank fixed live-table actions by explicit room, entity, lifecycle phase, and capability health.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.tableOperationsEnabled).onChange(async (value) => {
+          this.plugin.settings.tableOperationsEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Reviewed world-state application")
+      .setDesc("Disabled by default. Enable only after a rollback drill; approval and a fresh version match remain mandatory.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.worldStatePropagationEnabled).onChange(async (value) => {
+          this.plugin.settings.worldStatePropagationEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("AI workbench")
+      .setDesc("Disabled by default. It remains proposal-only and cannot unlock selection, RUN, canon, or computer control.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.aiWorkbenchEnabled).onChange(async (value) => {
+          this.plugin.settings.aiWorkbenchEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
+
+    containerEl.createEl("h3", { text: "Optional local integrations" });
+
+    new Setting(containerEl)
+      .setName("Map integration")
+      .setDesc("Allow the fixed loopback map target. Disabling it leaves all non-map session workflows available.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.mapIntegrationEnabled).onChange(async (value) => {
+          this.plugin.settings.mapIntegrationEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Audio integration")
+      .setDesc("Allow reviewed local audio queue and recorder routes. No autoplay, upload, or background recording.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.audioIntegrationEnabled).onChange(async (value) => {
+          this.plugin.settings.audioIntegrationEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Player-safe handoff export")
+      .setDesc("Allow the fixed local exporter to preview only direct issued whole-party handouts.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.handoffExportEnabled).onChange(async (value) => {
+          this.plugin.settings.handoffExportEnabled = value;
+          await this.plugin.saveSettings();
+          await this.plugin.refreshViews();
+        })
+      );
 
     new Setting(containerEl)
       .setName("Automatic workflow profiles")
@@ -1457,6 +1745,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   private readonly pendingProposalModals = new Set<ProposalReviewModal>();
   private readonly pendingCommandSearchModals = new Set<ControlActionSearchModal>();
   private readonly pendingSessionRoomModals = new Set<SessionRoomSuggestModal>();
+  private modalChainOpener: HTMLElement | null = null;
   private commandSearchRefreshPending = false;
   private activationPromise: Promise<WorkspaceLeaf> | null = null;
   private webViewerController: CoreWebViewerController<WorkspaceLeaf> | null = null;
@@ -1478,6 +1767,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       isCancelled: () => this.unloading
     });
     await this.loadSettings();
+    await this.recoverActiveSessionRegistry();
     this.registerView(VIEW_TYPE, (leaf) => new ControlPlaneView(leaf, this));
     this.addRibbonIcon("radar", "Open Veiled Chicago Control Plane", () => void this.activateView());
     this.addSettingTab(new ControlPlaneSettingTab(this.app, this));
@@ -1613,6 +1903,38 @@ export default class VeiledChicagoControlPlane extends Plugin {
     this.settings = {
       automationEnabled:
         typeof saved.automationEnabled === "boolean" ? saved.automationEnabled : DEFAULT_SETTINGS.automationEnabled,
+      evidenceLedgerEnabled:
+        typeof saved.evidenceLedgerEnabled === "boolean"
+          ? saved.evidenceLedgerEnabled
+          : DEFAULT_SETTINGS.evidenceLedgerEnabled,
+      sessionLifecycleEnabled:
+        typeof saved.sessionLifecycleEnabled === "boolean"
+          ? saved.sessionLifecycleEnabled
+          : DEFAULT_SETTINGS.sessionLifecycleEnabled,
+      tableOperationsEnabled:
+        typeof saved.tableOperationsEnabled === "boolean"
+          ? saved.tableOperationsEnabled
+          : DEFAULT_SETTINGS.tableOperationsEnabled,
+      worldStatePropagationEnabled:
+        typeof saved.worldStatePropagationEnabled === "boolean"
+          ? saved.worldStatePropagationEnabled
+          : DEFAULT_SETTINGS.worldStatePropagationEnabled,
+      aiWorkbenchEnabled:
+        typeof saved.aiWorkbenchEnabled === "boolean"
+          ? saved.aiWorkbenchEnabled
+          : DEFAULT_SETTINGS.aiWorkbenchEnabled,
+      mapIntegrationEnabled:
+        typeof saved.mapIntegrationEnabled === "boolean"
+          ? saved.mapIntegrationEnabled
+          : DEFAULT_SETTINGS.mapIntegrationEnabled,
+      audioIntegrationEnabled:
+        typeof saved.audioIntegrationEnabled === "boolean"
+          ? saved.audioIntegrationEnabled
+          : DEFAULT_SETTINGS.audioIntegrationEnabled,
+      handoffExportEnabled:
+        typeof saved.handoffExportEnabled === "boolean"
+          ? saved.handoffExportEnabled
+          : DEFAULT_SETTINGS.handoffExportEnabled,
       autoProfiles: typeof saved.autoProfiles === "boolean" ? saved.autoProfiles : DEFAULT_SETTINGS.autoProfiles,
       openNotesInNewTab:
         typeof saved.openNotesInNewTab === "boolean" ? saved.openNotesInNewTab : DEFAULT_SETTINGS.openNotesInNewTab,
@@ -1641,7 +1963,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
         ? saved.proposalReplayIds
             .filter(
               (value): value is string =>
-                typeof value === "string" && /^vcg-[a-z-]+-\d+-[a-f0-9]{8}$/.test(value)
+                typeof value === "string" &&
+                (/^vcg-[a-z-]+-\d+-[a-f0-9]{8}$/.test(value) || /^vc4-[a-z-]+-[a-f0-9]{24}$/.test(value))
             )
             .slice(0, 256)
         : []
@@ -1945,6 +2268,33 @@ export default class VeiledChicagoControlPlane extends Plugin {
   getAvailability(action: ControlAction): Availability {
     if (this.runningActions.has(action.id)) return { available: false, reason: "Action is already running." };
     if (action.desktopOnly && !Platform.isDesktopApp) return { available: false, reason: "Desktop Obsidian is required." };
+    if (EVIDENCE_LEDGER_ACTIONS.has(action.id) && !this.settings.evidenceLedgerEnabled) {
+      return { available: false, reason: "The append-only Evidence Ledger feature is disabled in Control Plane settings." };
+    }
+    if (SESSION_LIFECYCLE_ACTIONS.has(action.id) && !this.settings.sessionLifecycleEnabled) {
+      return { available: false, reason: "The explicit Session Lifecycle feature is disabled in Control Plane settings." };
+    }
+    if (TABLE_OPERATION_ACTIONS.has(action.id) && !this.settings.tableOperationsEnabled) {
+      return { available: false, reason: "Contextual Table Operations are disabled in Control Plane settings." };
+    }
+    if (action.id === "apply-reviewed-world-state" && !this.settings.worldStatePropagationEnabled) {
+      return {
+        available: false,
+        reason: "Reviewed world-state application is disabled; complete a rollback drill before enabling it."
+      };
+    }
+    if (action.id === "open-ai-workbench" && !this.settings.aiWorkbenchEnabled) {
+      return { available: false, reason: "The proposal-only AI Workbench is disabled in Control Plane settings." };
+    }
+    if ((action.id === "queue-audio" || action.id === "start-audio-recorder") && !this.settings.audioIntegrationEnabled) {
+      return { available: false, reason: "The optional local audio capability is disabled in Control Plane settings." };
+    }
+    if ((action.id === "generate-handoff" || action.id === "reveal-reviewed-handout") && !this.settings.handoffExportEnabled) {
+      return { available: false, reason: "The player-safe handoff capability is disabled in Control Plane settings." };
+    }
+    if (action.id === "open-veiled-map" && !this.settings.mapIntegrationEnabled) {
+      return { available: false, reason: "The optional loopback map capability is disabled in Control Plane settings." };
+    }
 
     switch (action.kind) {
       case "note":
@@ -1964,7 +2314,20 @@ export default class VeiledChicagoControlPlane extends Plugin {
           ? { available: true }
           : { available: false, reason: "The compiled Web Viewer URL is invalid or outside its allowlist." };
       case "workflow":
-        if (["create-managed-note", "capture-quick-inbox", "set-active-session-room"].includes(action.id)) {
+        if (
+          [
+            "create-managed-note",
+            "capture-quick-inbox",
+            "set-active-session-room",
+            "queue-canon-proposal",
+            "review-evidence",
+            "generate-handoff",
+            "reveal-reviewed-handout",
+            "review-world-state-proposals",
+            "apply-reviewed-world-state",
+            "open-ai-workbench"
+          ].includes(action.id)
+        ) {
           return { available: true };
         }
         return this.activeSession()
@@ -2124,7 +2487,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     }
   }
 
-  private async openFile(file: TFile | null): Promise<void> {
+  private async openFile(file: TFile | null, preserveWorkspace = false): Promise<void> {
     if (!file) {
       throw new Error("The requested campaign note could not be resolved.");
     }
@@ -2138,7 +2501,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       await this.app.workspace.revealLeaf(existing);
       return;
     }
-    const leaf = this.app.workspace.getLeaf(this.settings.openNotesInNewTab ? "tab" : false);
+    const leaf = this.app.workspace.getLeaf(preserveWorkspace || this.settings.openNotesInNewTab ? "tab" : false);
     await leaf.openFile(file, { active: true });
     await this.app.workspace.revealLeaf(leaf);
   }
@@ -2275,6 +2638,48 @@ export default class VeiledChicagoControlPlane extends Plugin {
       case "capture-quick-inbox":
         this.openQuickCapture();
         return;
+      case "capture-table-fact":
+        this.openEvidenceCapture({
+          title: "Capture table fact",
+          description: "Record one observed table fact. The append-only record and its receipt do not change canon.",
+          evidenceType: "table-fact",
+          authorityMode: "played-observation",
+          runtimeOrigin: "control-plane:table-fact",
+          payloadLabel: "Verbatim observed fact",
+          defaultAudience: "dm"
+        });
+        return;
+      case "capture-selection-evidence":
+        await this.openSelectionEvidenceCapture();
+        return;
+      case "capture-open-question":
+        this.openEvidenceCapture({
+          title: "Capture open question",
+          description: "Record the unresolved question exactly. No answer or consequence is inferred.",
+          evidenceType: "open-question",
+          authorityMode: "played-observation",
+          runtimeOrigin: "control-plane:open-question",
+          payloadLabel: "Unresolved question",
+          defaultAudience: "dm"
+        });
+        return;
+      case "capture-ruling":
+        this.openEvidenceCapture({
+          title: "Capture ruling",
+          description: "Record the explicit table ruling and who made it. Canonical rules notes remain unchanged.",
+          evidenceType: "ruling",
+          authorityMode: "dm-ruling",
+          runtimeOrigin: "control-plane:ruling",
+          payloadLabel: "Verbatim ruling",
+          defaultAudience: "both"
+        });
+        return;
+      case "queue-canon-proposal":
+        await this.openCanonProposalQueue();
+        return;
+      case "review-evidence":
+        await this.openEvidenceReview();
+        return;
       case "set-active-session-room":
         this.openSessionRoomSelector();
         return;
@@ -2284,6 +2689,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
       case "capture-player-declaration":
         this.openDeclarationCapture();
         return;
+      case "select-player-declaration":
+        await this.openDeclarationSelection();
+        return;
       case "generate-session-run":
         await this.proposeSessionRun();
         return;
@@ -2292,6 +2700,61 @@ export default class VeiledChicagoControlPlane extends Plugin {
         return;
       case "propose-local-transcription":
         this.openTranscriptionRequest();
+        return;
+      case "prepare-session":
+        await this.prepareSelectedSession();
+        return;
+      case "run-session-preflight":
+        await this.runSessionPreflight();
+        return;
+      case "start-session":
+        await this.transitionActiveSession("live", "Start session");
+        await this.openRequiredSessionSurfaces();
+        return;
+      case "pause-session":
+        await this.transitionActiveSession("paused", "Pause session");
+        return;
+      case "resume-active-session":
+        await this.resumeActiveSession();
+        return;
+      case "end-session":
+        await this.endActiveSession();
+        return;
+      case "generate-handoff":
+        await this.openPlayerHandoff("generate");
+        return;
+      case "open-table-operations":
+        await this.openTableOperations();
+        return;
+      case "record-table-state":
+        this.openTableStateCapture();
+        return;
+      case "queue-audio":
+        this.openAudioQueue();
+        return;
+      case "reveal-reviewed-handout":
+        await this.openPlayerHandoff("reveal");
+        return;
+      case "report-integration-failure":
+        this.openEvidenceCapture({
+          title: "Report integration failure",
+          description: "Record the unavailable capability and exact observed failure. This never records fabricated success.",
+          evidenceType: "integration-failure",
+          authorityMode: "played-observation",
+          runtimeOrigin: "control-plane:integration-failure",
+          payloadLabel: "Observed integration failure",
+          defaultAudience: "dm"
+        });
+        return;
+      case "review-world-state-proposals":
+        await this.openFile(this.fileAt(VAULT_PATHS.reviewQueueBase));
+        return;
+      case "apply-reviewed-world-state":
+        throw new Error(
+          "No reviewed world-state application packet is selected. Open Reconciliation Queue and supply an exact fresh approval plus rollback manifest first."
+        );
+      case "open-ai-workbench":
+        await this.openAiWorkbench();
         return;
       default:
         new Notice(`Unknown workflow action: ${id}`);
@@ -2359,6 +2822,361 @@ export default class VeiledChicagoControlPlane extends Plugin {
             proposalId: this.proposalId("capture")
           })
         );
+      }
+    );
+  }
+
+  private async readOptionalLedger(path: string): Promise<string | null> {
+    const candidate = this.app.vault.getAbstractFileByPath(path);
+    if (candidate === null) return null;
+    if (!(candidate instanceof TFile)) throw new Error(`Ledger path is not a file: ${path}`);
+    return this.app.vault.read(candidate);
+  }
+
+  private openEvidenceCapture(config: EvidenceCaptureConfig): void {
+    const active = this.requireActiveSession();
+    this.openWorkflowModal(
+      config.title,
+      config.description,
+      [
+        { id: "actor", label: "Actor", type: "text", required: true, placeholder: "DM, player, or table" },
+        {
+          id: "audience",
+          label: "Audience",
+          type: "select",
+          required: true,
+          value: config.defaultAudience ?? "dm",
+          options: { dm: "DM", players: "Players", both: "Both" }
+        },
+        {
+          id: "payload",
+          label: config.payloadLabel,
+          type: "textarea",
+          required: true,
+          placeholder: config.payloadPlaceholder
+        }
+      ],
+      "Capture evidence",
+      async (values) => {
+        const payload = `${config.payloadPrefix ?? ""}${stringValue(values, "payload")}`;
+        const audience = stringValue(values, "audience");
+        if (!isAudience(audience)) throw new Error("Evidence audience must be dm, players, or both.");
+        const timestamp = new Date().toISOString();
+        const record = createEvidenceRecord({
+          evidenceType: config.evidenceType,
+          authorityMode: config.authorityMode,
+          audience,
+          actor: stringValue(values, "actor"),
+          sessionOrConcern: active.displayName,
+          source: { runtimeOrigin: config.runtimeOrigin },
+          sourceSnapshotHash: sha256Hex(payload),
+          payloadVerbatim: payload,
+          captureTimestamp: timestamp
+        });
+        const [evidenceJsonl, receiptJsonl] = await Promise.all([
+          this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
+          this.readOptionalLedger(VAULT_PATHS.receiptLedger)
+        ]);
+        const plan = buildCaptureEvidenceMutation({
+          record,
+          currentEvidenceJsonl: evidenceJsonl,
+          currentReceiptJsonl: receiptJsonl,
+          receiptActor: stringValue(values, "actor"),
+          timestamp
+        });
+        await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`);
+      }
+    );
+  }
+
+  private openSelectionEvidenceCapture(): void {
+    const active = this.requireActiveSession();
+    this.openWorkflowModal(
+      "Capture selection evidence",
+      "Choose exactly one authority mode. Player declarations are recorded verbatim; DM live-handoff mode reads the exact Current State selection and never fabricates player intent.",
+      [
+        {
+          id: "mode",
+          label: "Authority mode",
+          type: "select",
+          required: true,
+          value: "player-declaration",
+          options: {
+            "player-declaration": "player-declaration",
+            "dm-selection-live-handoff": "dm-selection-live-handoff"
+          }
+        },
+        { id: "actor", label: "Actor", type: "text", required: true, placeholder: "Player, table, or DM" },
+        {
+          id: "audience",
+          label: "Audience (player mode)",
+          type: "select",
+          required: true,
+          value: "both",
+          options: { dm: "DM", players: "Players", both: "Both" }
+        },
+        {
+          id: "payload",
+          label: "Verbatim declaration (player mode)",
+          type: "textarea",
+          required: false,
+          placeholder: "Required for player-declaration; ignored for DM live-handoff"
+        }
+      ],
+      "Capture selection evidence",
+      async (values) => {
+        const mode = stringValue(values, "mode");
+        if (mode !== "player-declaration" && mode !== "dm-selection-live-handoff") {
+          throw new Error("Selection authority must be player-declaration or dm-selection-live-handoff.");
+        }
+        const actor = stringValue(values, "actor");
+        const timestamp = new Date().toISOString();
+        let record: EvidenceRecord;
+        let sourceEvidencePath: string | null = null;
+        if (mode === "player-declaration") {
+          const payload = stringValue(values, "payload");
+          const audience = stringValue(values, "audience");
+          if (!payload.trim()) throw new Error("Player-declaration requires verbatim wording.");
+          if (!isAudience(audience)) throw new Error("Selection audience must be dm, players, or both.");
+          record = createEvidenceRecord({
+            evidenceType: "selection",
+            authorityMode: "player-declaration",
+            audience,
+            actor,
+            sessionOrConcern: active.displayName,
+            source: { runtimeOrigin: "control-plane:player-declaration-capture" },
+            sourceSnapshotHash: sha256Hex(payload),
+            payloadVerbatim: payload,
+            captureTimestamp: timestamp
+          });
+        } else {
+          const currentState = this.fileAt(CURRENT_STATE_PATH);
+          if (!currentState) throw new Error(`DM live-handoff selection requires ${CURRENT_STATE_PATH}.`);
+          const contents = await this.app.vault.read(currentState);
+          const metadata = asRecord(this.app.metadataCache.getFileCache(currentState)?.frontmatter);
+          const deployment = frontmatterField(contents, "deployment_mode") ?? (typeof metadata.deployment_mode === "string" ? metadata.deployment_mode.trim() : "");
+          const selectedLead = frontmatterField(contents, "selected_lead") ?? (typeof metadata.selected_lead === "string" ? metadata.selected_lead.trim() : "");
+          const nextSession = parseExplicitNextSession(frontmatterField(contents, "next_session") ?? metadata.next_session);
+          if (deployment !== "dm-selected-from-live-handoff") {
+            throw new Error("Current State deployment_mode is not the exact dm-selected-from-live-handoff authority.");
+          }
+          if (!selectedLead) throw new Error("Current State has no selected_lead for the DM live handoff.");
+          if (nextSession === null || `${VAULT_PATHS.sessionsRoot}/Session ${nextSession}` !== active.roomPath) {
+            throw new Error(`Current State next_session does not match the active room ${active.displayName}.`);
+          }
+          sourceEvidencePath = CURRENT_STATE_PATH;
+          record = createEvidenceRecord({
+            evidenceType: "selection",
+            authorityMode: "dm-selection-live-handoff",
+            audience: "dm",
+            actor,
+            sessionOrConcern: active.displayName,
+            source: { path: CURRENT_STATE_PATH },
+            sourceSnapshotHash: contentHash(contents),
+            payloadVerbatim: selectedLead,
+            captureTimestamp: timestamp
+          });
+        }
+        const [evidenceJsonl, receiptJsonl] = await Promise.all([
+          this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
+          this.readOptionalLedger(VAULT_PATHS.receiptLedger)
+        ]);
+        const plan = buildCaptureEvidenceMutation({
+          record,
+          currentEvidenceJsonl: evidenceJsonl,
+          currentReceiptJsonl: receiptJsonl,
+          receiptActor: actor,
+          timestamp
+        });
+        if (plan.status === "duplicate") {
+          new Notice(`Selection evidence ${record.id} is already present; no duplicate was written.`, 7000);
+          return;
+        }
+        if (!plan.proposal) throw new Error("Selection evidence mutation did not produce a proposal.");
+        const proposal = sourceEvidencePath
+          ? {
+              ...plan.proposal,
+              evidenceSources: [{ path: sourceEvidencePath, contentHash: record.sourceSnapshotHash }]
+            }
+          : plan.proposal;
+        validateProposal(proposal);
+        await this.executeCandidateProposal(proposal);
+      }
+    );
+  }
+
+  private async openEvidenceReview(): Promise<void> {
+    const evidenceJsonl = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+    if (!evidenceJsonl) throw new Error(`No evidence exists yet at ${VAULT_PATHS.evidenceLedger}.`);
+    const evidenceRecords = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] }).filter(
+      (record): record is EvidenceRecord => record.recordKind === "evidence"
+    );
+    if (evidenceRecords.length === 0) throw new Error("No valid evidence records are available for review.");
+    const reviewsJsonl = await this.readOptionalLedger(VAULT_PATHS.reviewLedger);
+    const reviews = reviewsJsonl
+      ? parseLedgerJsonl(reviewsJsonl, { allowedRecordKinds: ["review", "conflict"] }).filter(
+          (record): record is EvidenceReviewRecord => record.recordKind === "review"
+        )
+      : [];
+    const options = Object.fromEntries(
+      evidenceRecords.map((record) => {
+        const latest = [...reviews].reverse().find((review) => review.evidenceId === record.id);
+        const status = latest?.reviewStatus ?? "pending";
+        return [record.id, `${record.id} · ${record.authorityMode} · ${status} · ${record.payloadVerbatim.slice(0, 72)}`];
+      })
+    );
+    this.openWorkflowModal(
+      "Review evidence",
+      "The selected evidence, source bytes, and prior review set are re-read before the review proposal is executed. Approvals never mutate canon.",
+      [
+        { id: "evidenceId", label: "Evidence record", type: "select", required: true, value: evidenceRecords[0]?.id, options },
+        { id: "status", label: "Review status", type: "select", required: true, value: "approved", options: {
+          approved: "Approved", rejected: "Rejected", conflicted: "Conflicted", stale: "Stale", superseded: "Superseded"
+        } },
+        { id: "reviewer", label: "Reviewer", type: "text", required: true, value: "DM" },
+        { id: "reason", label: "Reason", type: "textarea", required: true, placeholder: "Why this disposition is appropriate" }
+      ],
+      "Review evidence",
+      async (values) => {
+        const evidenceId = stringValue(values, "evidenceId");
+        const status = stringValue(values, "status");
+        if (!isFinalReviewStatus(status)) throw new Error("Review status is invalid.");
+        const currentEvidence = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+        if (!currentEvidence) throw new Error("Evidence ledger disappeared before review.");
+        const currentReviews = await this.readOptionalLedger(VAULT_PATHS.reviewLedger);
+        const target = parseLedgerJsonl(currentEvidence, { allowedRecordKinds: ["evidence"] }).find(
+          (record): record is EvidenceRecord => record.recordKind === "evidence" && record.id === evidenceId
+        );
+        if (!target) throw new Error(`Evidence ${evidenceId} is missing or conflicted; review is blocked.`);
+        const currentSourceHash = await this.currentEvidenceSourceHash(target);
+        const preview = buildEvidenceReviewPreviewFromJsonl({
+          evidenceId,
+          currentEvidenceJsonl: currentEvidence,
+          currentReviewJsonl: currentReviews,
+          currentSourceSnapshotHash: currentSourceHash
+        });
+        const plan = buildReviewEvidenceMutation({
+          evidenceId,
+          currentEvidenceJsonl: currentEvidence,
+          currentReviewJsonl: currentReviews,
+          currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+          preview,
+          currentSourceSnapshotHash: currentSourceHash,
+          reviewStatus: status,
+          reviewer: stringValue(values, "reviewer"),
+          reviewedAt: new Date().toISOString(),
+          reason: stringValue(values, "reason")
+        });
+        if (plan.status === "duplicate") {
+          new Notice(`Evidence ${evidenceId} already has this exact review; no duplicate was written.`, 7000);
+          return;
+        }
+        if (!plan.proposal) throw new Error("Evidence review mutation did not produce a proposal.");
+        const evidenceSources: Array<{ path: string; contentHash: string }> = [
+          { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(currentEvidence) }
+        ];
+        if (target.source.path) evidenceSources.push({ path: target.source.path, contentHash: currentSourceHash });
+        const proposal = { ...plan.proposal, evidenceSources };
+        validateProposal(proposal);
+        this.reviewProposal(proposal);
+      }
+    );
+  }
+
+  private async currentEvidenceSourceHash(record: EvidenceRecord): Promise<string> {
+    if (record.source.path) {
+      const source = this.fileAt(record.source.path);
+      if (!source) throw new Error(`Evidence source is missing: ${record.source.path}`);
+      return contentHash(await this.app.vault.read(source));
+    }
+    return record.sourceSnapshotHash;
+  }
+
+  private async openCanonProposalQueue(): Promise<void> {
+    const evidenceJsonl = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+    if (!evidenceJsonl) throw new Error("Queueing a canon proposal requires at least one evidence record.");
+    const evidence = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] }).filter(
+      (record): record is EvidenceRecord => record.recordKind === "evidence"
+    );
+    if (evidence.length === 0) throw new Error("No non-conflicted evidence is available for a canon proposal.");
+    const options = Object.fromEntries(evidence.map((record) => [record.id, `${record.id} · ${record.evidenceType} · ${record.payloadVerbatim.slice(0, 72)}`]));
+    this.openWorkflowModal(
+      "Queue canon proposal",
+      "Select approved evidence and provide the complete proposed file bytes. The target file is rechecked as evidence; it is never mutated by this command.",
+      [
+        { id: "evidenceIds", label: "Evidence IDs (comma-separated)", type: "text", required: true, placeholder: evidence.slice(0, 3).map((record) => record.id).join(", ") },
+        { id: "targetPath", label: "Canonical owner path", type: "text", required: true, placeholder: "2-World/Chicago/..." },
+        { id: "proposedValue", label: "Complete proposed file contents", type: "textarea", required: true },
+        { id: "backlinks", label: "Affected backlinks (comma-separated)", type: "text", required: false },
+        { id: "claimClass", label: "Claim class", type: "select", required: true, value: "confirmed", options: {
+          observed: "Observed", confirmed: "Confirmed", "inferred-consequence": "Inferred consequence", operational: "Operational"
+        } },
+        { id: "actor", label: "Proposer", type: "text", required: true, value: "DM" }
+      ],
+      "Review canon proposal",
+      async (values) => {
+        const evidenceIds = commaSeparatedValues(stringValue(values, "evidenceIds"));
+        const targetPath = normalizeVaultPath(stringValue(values, "targetPath"));
+        const target = this.fileAt(targetPath);
+        if (!target) throw new Error(`Canonical owner must be an existing file: ${targetPath}`);
+        const proposedValue = stringValue(values, "proposedValue");
+        const claimClass = stringValue(values, "claimClass");
+        if (!isProposalClaimClass(claimClass)) throw new Error("Proposal claim class is invalid.");
+        const currentValue = await this.app.vault.read(target);
+        const currentHash = contentHash(currentValue);
+        const reviewJsonl = await this.readOptionalLedger(VAULT_PATHS.reviewLedger);
+        const reviewRecords = reviewJsonl
+          ? parseLedgerJsonl(reviewJsonl, { allowedRecordKinds: ["review"] }).filter(
+              (record): record is EvidenceReviewRecord => record.recordKind === "review"
+            )
+          : [];
+        const evidenceSources: Array<{ path: string; contentHash: string }> = [
+          { path: targetPath, contentHash: currentHash },
+          { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(evidenceJsonl) }
+        ];
+        const records = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence"] }).filter(
+          (record): record is EvidenceRecord => record.recordKind === "evidence"
+        );
+        for (const evidenceId of evidenceIds) {
+          const record = records.find((candidate) => candidate.id === evidenceId);
+          if (!record) throw new Error(`Evidence ${evidenceId} is missing or conflicted.`);
+          const latest = [...reviewRecords].reverse().find((review) => review.evidenceId === evidenceId);
+          if (!latest || latest.reviewStatus !== "approved") throw new Error(`Evidence ${evidenceId} is not currently approved.`);
+          const sourceHash = await this.currentEvidenceSourceHash(record);
+          if (sourceHash !== record.sourceSnapshotHash || latest.sourceSnapshotHashAtReview !== sourceHash) {
+            throw new Error(`Evidence ${evidenceId} changed after review and requires re-review.`);
+          }
+          if (record.source.path && !evidenceSources.some((source) => source.path === record.source.path)) {
+            evidenceSources.push({ path: record.source.path, contentHash: sourceHash });
+          }
+        }
+        if (evidenceIds.length === 0) throw new Error("At least one evidence ID is required.");
+        const record = createCanonProposalRecord({
+          evidenceIds,
+          targetPath,
+          targetVersionHash: currentHash,
+          currentValue,
+          proposedValue,
+          exactDiff: exactFullReplacementDiff(currentValue, proposedValue),
+          affectedBacklinks: commaSeparatedValues(stringValue(values, "backlinks")),
+          claimClass,
+          createdAt: new Date().toISOString()
+        });
+        const plan = buildQueueCanonProposalMutation({
+          record,
+          currentProposalJsonl: await this.readOptionalLedger(VAULT_PATHS.proposalLedger),
+          currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+          actor: stringValue(values, "actor"),
+          timestamp: new Date().toISOString()
+        });
+        if (plan.status === "duplicate") {
+          new Notice(`Canon proposal ${record.id} is already queued; no duplicate was written.`, 7000);
+          return;
+        }
+        if (!plan.proposal) throw new Error("Canon proposal mutation did not produce a proposal.");
+        const proposal = { ...plan.proposal, evidenceSources };
+        validateProposal(proposal);
+        this.reviewProposal(proposal);
       }
     );
   }
@@ -2471,6 +3289,56 @@ export default class VeiledChicagoControlPlane extends Plugin {
             disposition: stringValue(values, "disposition"),
             timestamp: new Date().toISOString(),
             proposalId: this.proposalId("declaration")
+          })
+        );
+      }
+    );
+  }
+
+  private async openDeclarationSelection(): Promise<void> {
+    const active = this.requireActiveSession();
+    const intakePath = `${active.roomPath}/${active.displayName} Decision Intake.md`;
+    const intake = this.fileAt(intakePath);
+    if (!intake) throw new Error(`Declaration selection requires ${intakePath}.`);
+    const contents = await this.app.vault.read(intake);
+    const declarations = parsePlayerDeclarations(contents);
+    if (declarations.length === 0) {
+      throw new Error("Decision Intake contains no structured declaration IDs to select.");
+    }
+    const options = Object.fromEntries([
+      ["", "Choose one reviewed declaration ID"],
+      ...declarations.map((declaration): [string, string] => [
+        declaration.id,
+        `${declaration.id} · ${declaration.disposition} · ${declaration.speaker ?? "unknown speaker"} · ${(declaration.wording ?? "unclassified").slice(0, 96)}`
+      ])
+    ]);
+    this.openWorkflowModal(
+      "Select player declaration",
+      "Choose one actual declaration ID from the active room. This appends a reviewed selection receipt; it does not alter wording or choose a direction for the players.",
+      [
+        {
+          id: "declarationId",
+          label: "Declaration ID",
+          description: "Only accepted, combined, delegated, or player-named dispositions can authorize RUN.",
+          type: "select",
+          required: true,
+          value: "",
+          options
+        }
+      ],
+      "Review selection receipt",
+      async (values) => {
+        const currentIntake = this.fileAt(intakePath);
+        if (!currentIntake) throw new Error(`Decision Intake changed or disappeared: ${intakePath}.`);
+        const currentContents = await this.app.vault.read(currentIntake);
+        this.reviewProposal(
+          buildDeclarationSelectionProposal({
+            roomPath: active.roomPath,
+            displayName: active.displayName,
+            declarationId: stringValue(values, "declarationId"),
+            decisionIntakeContents: currentContents,
+            timestamp: new Date().toISOString(),
+            proposalId: this.proposalId("selection")
           })
         );
       }
@@ -2590,19 +3458,900 @@ export default class VeiledChicagoControlPlane extends Plugin {
     );
   }
 
+  private async recoverActiveSessionRegistry(): Promise<void> {
+    const lifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    if (!lifecycleJsonl) return;
+    const parsed = recoverLifecycleFromJsonl(lifecycleJsonl);
+    if (!parsed.ok) {
+      new Notice(`Lifecycle recovery blocked: ${parsed.message}`, 12000);
+      return;
+    }
+    const active = parsed.restart;
+    if (!active) return;
+    const sessionsRoot = this.app.vault.getAbstractFileByPath(VAULT_PATHS.sessionsRoot);
+    if (!(sessionsRoot instanceof TFolder)) {
+      new Notice(`Lifecycle ${active.sessionId} is active, but ${VAULT_PATHS.sessionsRoot} is unavailable.`, 12000);
+      return;
+    }
+    const matching = sessionsRoot.children.filter(
+      (child): child is TFolder => child instanceof TFolder && lifecycleSessionId(child.name) === active.sessionId
+    );
+    if (matching.length !== 1 || !matching[0]) {
+      new Notice(`Lifecycle ${active.sessionId} is active, but exactly one matching session room is required.`, 12000);
+      return;
+    }
+    const folder = matching[0];
+    const configured = this.activeSession();
+    if (configured && lifecycleSessionId(configured.displayName) !== active.sessionId) {
+      new Notice(
+        `Lifecycle recovery blocked: configured room ${configured.displayName} does not match active ${active.sessionId}.`,
+        12000
+      );
+      return;
+    }
+    if (!configured) {
+      this.settings.activeSessionRoom = normalizeSessionRoomPath(folder.path);
+      this.settings.activeSessionName = normalizeSessionDisplayName(folder.path, folder.name);
+      await this.saveSettings();
+    }
+  }
+
+  private async currentLifecycleState(): Promise<ReturnType<typeof parseLifecycleJsonl>> {
+    return parseLifecycleJsonl((await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger)) ?? "");
+  }
+
+  private async selectionAuthorization(active: { roomPath: string; displayName: string }): Promise<{
+    authorization: import("./session-lifecycle").SelectionAuthorization;
+    evidence: EvidenceRecord;
+    review: EvidenceReviewRecord;
+    sourceHashes: Readonly<Record<string, string>>;
+  }> {
+    const [evidenceJsonl, reviewsJsonl] = await Promise.all([
+      this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
+      this.readOptionalLedger(VAULT_PATHS.reviewLedger)
+    ]);
+    const evidenceRecords = evidenceJsonl
+      ? parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] }).filter(
+          (record): record is EvidenceRecord => record.recordKind === "evidence"
+        )
+      : [];
+    const sourceHashes: Record<string, string> = {};
+    for (const record of evidenceRecords) {
+      if (record.source.path) {
+        const source = this.fileAt(record.source.path);
+        if (source) sourceHashes[evidenceSourceIdentity(record.source)] = contentHash(await this.app.vault.read(source));
+      } else {
+        sourceHashes[evidenceSourceIdentity(record.source)] = record.sourceSnapshotHash;
+      }
+    }
+    const actorSet = (mode: SelectionAuthorityMode): string[] =>
+      [...new Set(evidenceRecords.filter((record) => record.authorityMode === mode).map((record) => record.actor))].sort();
+    const originPolicy: SelectionOriginPolicy = {
+      "player-declaration": {
+        pathPrefixes: [],
+        runtimeOrigins: ["control-plane:player-declaration-capture"],
+        actors: actorSet("player-declaration")
+      },
+      "dm-selection-live-handoff": {
+        pathPrefixes: [CURRENT_STATE_PATH],
+        runtimeOrigins: [],
+        actors: actorSet("dm-selection-live-handoff")
+      }
+    };
+    const resolution = resolveSelectionAuthorizationFromJsonl({
+      evidenceJsonl,
+      reviewsJsonl,
+      expectedSessionOrConcern: active.displayName,
+      lifecycleSessionId: lifecycleSessionId(active.displayName),
+      currentSourceSnapshotHashes: sourceHashes,
+      originPolicy,
+      now: new Date().toISOString(),
+      maxEvidenceAgeMs: MAX_SELECTION_AGE_MS,
+      maxReviewAgeMs: MAX_REVIEW_AGE_MS
+    });
+    if (!resolution.ok) throw new Error(`Selection blocked [${resolution.code}]: ${resolution.message}`);
+    return { ...resolution, sourceHashes };
+  }
+
+  private async contextSources(
+    active: { roomPath: string; displayName: string },
+    selection: { evidence: EvidenceRecord; review: EvidenceReviewRecord }
+  ): Promise<ContextSourceInput[]> {
+    const sources: ContextSourceInput[] = [];
+    const add = async (
+      path: string,
+      authorityLayer: ContextSourceInput["authorityLayer"],
+      audience: ContextSourceInput["audience"],
+      canonStatus: ContextSourceInput["canonStatus"],
+      lifecycleClassification: ContextSourceInput["lifecycleClassification"],
+      whyIncluded: string
+    ): Promise<void> => {
+      const file = this.fileAt(path);
+      if (!file) return;
+      sources.push({
+        path,
+        authorityLayer,
+        sourceHash: contentHash(await this.app.vault.read(file)),
+        modifiedTimeMs: file.stat.mtime,
+        audience,
+        canonStatus,
+        lifecycleClassification,
+        whyIncluded
+      });
+    };
+    await add(CURRENT_STATE_PATH, 3, "dm", "canonical", "current", "Live state and explicit DM live-handoff authority.");
+    await add(VAULT_PATHS.canonDecisions, 2, "dm", "canonical", "current", "Human-confirmed decisions remain above current state.");
+    const currentState = this.fileAt(CURRENT_STATE_PATH);
+    if (currentState) {
+      const frontmatter = asRecord(this.app.metadataCache.getFileCache(currentState)?.frontmatter);
+      const latest = wikilinkTarget(frontmatter.last_played_record);
+      if (latest) {
+        const latestFile = this.app.metadataCache.getFirstLinkpathDest(latest, CURRENT_STATE_PATH);
+        if (latestFile) await add(latestFile.path, 1, "dm", "canonical", "played", "Latest played journal is the highest-authority preparation input.");
+      }
+    }
+    await add(VAULT_PATHS.evidenceLedger, 1, "dm", "proposed", "operational", `Selection evidence ${selection.evidence.id} and review ${selection.review.id}.`);
+    await add(VAULT_PATHS.reviewLedger, 1, "dm", "proposed", "operational", "Human evidence dispositions supporting the selected authority.");
+    if (sources.length === 0) throw new Error("No readable authoritative sources exist for the context manifest.");
+    return sources;
+  }
+
+  private async prepareSelectedSession(): Promise<void> {
+    const active = this.requireActiveSession();
+    const selection = await this.selectionAuthorization(active);
+    const currentLifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    const currentReceiptJsonl = await this.readOptionalLedger(VAULT_PATHS.receiptLedger);
+    const timestamp = selection.review.reviewedAt;
+    const transition = buildLifecycleTransitionProposal({
+      currentLifecycleJsonl,
+      currentReceiptJsonl,
+      request: {
+        sessionId: lifecycleSessionId(active.displayName),
+        to: "selected",
+        actor: "DM",
+        timestamp,
+        sourceHashes: selection.sourceHashes,
+        selection: selection.authorization
+      }
+    });
+    if (transition.status === "blocked") throw new Error(`Prepare Session blocked [${transition.code}]: ${transition.message}`);
+    if (transition.status === "unchanged") {
+      const manifest = await this.findContextManifest(active, selection.authorization.reviewId);
+      await this.openFile(manifest);
+      new Notice(`${active.displayName} is already prepared; existing context manifest reused.`, 7000);
+      return;
+    }
+    if (!transition.proposal || transition.events.length === 0) throw new Error("Prepare Session produced no lifecycle proposal.");
+    const sources = await this.contextSources(active, selection);
+    const manifest = buildContextManifest({
+      sessionId: lifecycleSessionId(active.displayName),
+      selectionReviewId: selection.authorization.reviewId,
+      lifecycleState: "selected",
+      sources,
+      generation: {
+        generator: VC4_GENERATOR,
+        generatedAt: timestamp,
+        reviewOwner: "DM",
+        retentionClassification: "session-conditional",
+        cleanupPolicy: "Remove when the session is closed and the packet is retained."
+      }
+    });
+    const rendered = renderContextManifestMarkdown(manifest);
+    const path = `${active.roomPath}/${rendered.deterministicFilename}`;
+    const existing = this.fileAt(path);
+    if (existing && (await this.app.vault.read(existing)) !== rendered.contents) {
+      throw new Error(`Context manifest collision at ${path}; existing bytes differ.`);
+    }
+    const evidenceSources = sources.map((source) => ({ path: source.path, contentHash: source.sourceHash }));
+    const proposal = {
+      ...transition.proposal,
+      ...(existing ? {} : { operations: [...transition.proposal.operations, { kind: "create" as const, path, contents: rendered.contents }] }),
+      evidenceSources
+    };
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    await this.openFile(this.fileAt(path));
+    new Notice(`${active.displayName} prepared: cited conditional context manifest compiled.`, 7000);
+  }
+
+  private async runSessionPreflight(): Promise<void> {
+    const active = this.requireActiveSession();
+    const sessionId = lifecycleSessionId(active.displayName);
+    const surfacePaths = this.sessionSurfacePaths(active);
+    const plan = buildRequiredSurfacePlan({
+      sessionId,
+      requirements: Object.entries(surfacePaths).map(([role, targetPath]) => ({ role: role as never, targetPath }))
+    });
+    const missing = plan.surfaces.filter((surface) => !this.fileAt(surface.targetPath)).map((surface) => surface.targetPath);
+    if (missing.length > 0) throw new Error(`Preflight blocked; missing required surfaces: ${missing.join(", ")}`);
+    const preflight = this.fileAt(`${active.roomPath}/${active.displayName} Preflight.md`);
+    const readiness = this.fileAt(`${active.roomPath}/${active.displayName} Readiness Board.md`);
+    if (!preflight || !readiness) throw new Error("Preflight blocked; checklist surfaces are missing.");
+    const [preflightText, readinessText] = await Promise.all([this.app.vault.read(preflight), this.app.vault.read(readiness)]);
+    const unchecked = [
+      ...preflightText.split("\n").filter((line) => /^\s*-\s*\[\s\]/u.test(line)).map((line) => `Preflight: ${line.trim()}`),
+      ...readinessText.split("\n").filter((line) => /^\s*-\s*\[\s\]/u.test(line)).map((line) => `Readiness: ${line.trim()}`)
+    ];
+    if (unchecked.length > 0) throw new Error(`Preflight blocked; complete these explicit checklist items: ${unchecked.slice(0, 8).join(" | ")}`);
+    const blockedStatuses = [
+      `${active.roomPath}/${active.displayName} RUN.md`,
+      `${active.roomPath}/${active.displayName} Quick Sheet.md`,
+      `${active.roomPath}/${active.displayName} Readiness Board.md`
+    ].flatMap((path) => {
+      const file = this.fileAt(path);
+      const status = file ? asRecord(this.app.metadataCache.getFileCache(file)?.frontmatter).status : null;
+      return typeof status === "string" && /blocked/i.test(status) ? [`${path}: ${status}`] : [];
+    });
+    if (blockedStatuses.length > 0) throw new Error(`Preflight blocked by note status: ${blockedStatuses.join(" | ")}`);
+    const selection = await this.selectionAuthorization(active);
+    const current = await this.currentLifecycleState();
+    if (!current.ok) throw new Error(`Preflight lifecycle ledger is invalid: ${current.message}`);
+    const phase = current.state.sessions.find((session) => session.sessionId === sessionId)?.phase ?? "idle";
+    if (phase === "ready") {
+      await this.openRequiredSessionSurfaces();
+      new Notice(`${active.displayName} is already ready; surfaces reused.`, 7000);
+      return;
+    }
+    if (phase !== "selected" && phase !== "preflight") throw new Error(`Preflight requires selected or preflight state; current state is ${phase}.`);
+    const proposal = buildReadySessionProposal({
+      currentLifecycleJsonl: (await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger)) ?? "",
+      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      sessionId,
+      actor: "DM",
+      timestamp: new Date().toISOString(),
+      sourceHashes: selection.sourceHashes
+    });
+    if (proposal.status === "blocked") throw new Error(`Preflight blocked [${proposal.code}]: ${proposal.message}`);
+    if (proposal.status === "unchanged" || !proposal.proposal) {
+      await this.openRequiredSessionSurfaces();
+      return;
+    }
+    const preflightEvidenceSources: Array<{ path: string; contentHash: string }> = [
+      { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash((await this.readOptionalLedger(VAULT_PATHS.evidenceLedger)) ?? "") }
+    ];
+    if (selection.evidence.source.path) preflightEvidenceSources.push({ path: selection.evidence.source.path, contentHash: selection.evidence.sourceSnapshotHash });
+    const reviewed = { ...proposal.proposal, evidenceSources: preflightEvidenceSources };
+    validateProposal(reviewed);
+    await this.executeCandidateProposal(reviewed);
+    await this.openRequiredSessionSurfaces();
+    new Notice(`${active.displayName} preflight passed; session is ready.`, 7000);
+  }
+
+  private sessionSurfacePaths(active: { roomPath: string; displayName: string }): Record<string, string> {
+    return {
+      run: `${active.roomPath}/${active.displayName} RUN.md`,
+      "quick-sheet": `${active.roomPath}/${active.displayName} Quick Sheet.md`,
+      "table-log": `${active.roomPath}/${active.displayName} Table Log.md`,
+      people: VAULT_PATHS.npcReference,
+      places: VAULT_PATHS.locationBase,
+      maps: `${active.roomPath}/Assets/Maps/README.md`,
+      operations: `${active.roomPath}/${active.displayName} Control Room.md`
+    };
+  }
+
+  private async openRequiredSessionSurfaces(): Promise<void> {
+    const active = this.requireActiveSession();
+    const plan = buildRequiredSurfacePlan({
+      sessionId: lifecycleSessionId(active.displayName),
+      requirements: Object.entries(this.sessionSurfacePaths(active)).map(([role, targetPath]) => ({ role: role as never, targetPath }))
+    });
+    const missing = plan.surfaces.filter((surface) => !this.fileAt(surface.targetPath)).map((surface) => surface.targetPath);
+    if (missing.length > 0) throw new Error(`Session workspace blocked; missing required surface(s): ${missing.join(", ")}`);
+    for (const surface of plan.surfaces) await this.openFile(this.fileAt(surface.targetPath), true);
+  }
+
+  private async transitionActiveSession(to: SessionPhase, title: string): Promise<void> {
+    const active = this.requireActiveSession();
+    const sessionId = lifecycleSessionId(active.displayName);
+    const currentLifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    const current = parseLifecycleJsonl(currentLifecycleJsonl ?? "");
+    if (!current.ok) throw new Error(`Lifecycle transition blocked: ${current.message}`);
+    const phase = current.state.sessions.find((session) => session.sessionId === sessionId)?.phase ?? "idle";
+    const selection = to === "live" ? await this.selectionAuthorization(active) : null;
+    const plan = buildLifecycleTransitionProposal({
+      currentLifecycleJsonl,
+      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      request: {
+        sessionId,
+        to,
+        actor: "DM",
+        timestamp: new Date().toISOString(),
+        ...(selection ? { sourceHashes: selection.sourceHashes } : {})
+      }
+    });
+    if (plan.status === "blocked") throw new Error(`${title} blocked [${plan.code}]: ${plan.message}`);
+    if (plan.status === "unchanged") {
+      new Notice(`${title}: already ${phase}; no duplicate event was written.`, 7000);
+      return;
+    }
+    if (!plan.proposal) throw new Error(`${title} produced no lifecycle proposal.`);
+    const transitionEvidenceSources: Array<{ path: string; contentHash: string }> = selection
+      ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash((await this.readOptionalLedger(VAULT_PATHS.evidenceLedger)) ?? "") }]
+      : [];
+    if (selection?.evidence.source.path) transitionEvidenceSources.push({ path: selection.evidence.source.path, contentHash: selection.evidence.sourceSnapshotHash });
+    const proposal = selection ? { ...plan.proposal, evidenceSources: transitionEvidenceSources } : plan.proposal;
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    new Notice(`${title}: ${to}.`, 7000);
+  }
+
+  private async resumeActiveSession(): Promise<void> {
+    const active = this.requireActiveSession();
+    const state = await this.currentLifecycleState();
+    if (!state.ok) throw new Error(`Session recovery blocked: ${state.message}`);
+    const current = state.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName));
+    if (!current) throw new Error(`No lifecycle record exists for ${active.displayName}; prepare it first.`);
+    if (current.phase === "live") {
+      await this.openRequiredSessionSurfaces();
+      new Notice(`${active.displayName} resumed after restart; existing live state reused.`, 7000);
+      return;
+    }
+    if (current.phase !== "paused") throw new Error(`Resume requires paused or live state; current state is ${current.phase}.`);
+    await this.transitionActiveSession("live", "Resume active session");
+    await this.openRequiredSessionSurfaces();
+  }
+
+  private async findContextManifest(active: { roomPath: string; displayName: string }, selectionReviewId: string): Promise<TFile> {
+    const folder = this.app.vault.getAbstractFileByPath(active.roomPath);
+    if (!(folder instanceof TFolder)) throw new Error(`Session room is missing: ${active.roomPath}`);
+    const matches: TFile[] = [];
+    for (const child of folder.children) {
+      if (!(child instanceof TFile) || child.extension !== "md" || !child.basename.startsWith("context-manifest-")) continue;
+      const text = await this.app.vault.read(child);
+      const frontmatter = asRecord(this.app.metadataCache.getFileCache(child)?.frontmatter);
+      const recordKind = frontmatterField(text, "record_kind") ?? frontmatter.record_kind;
+      const session = frontmatterField(text, "session_id") ?? frontmatter.session_id;
+      const reviewId = frontmatterField(text, "selection_review_id") ?? frontmatter.selection_review_id;
+      if (recordKind === "context-manifest" && session === lifecycleSessionId(active.displayName) && reviewId === selectionReviewId) matches.push(child);
+    }
+    if (matches.length !== 1 || !matches[0]) throw new Error(`Exactly one current context manifest is required for ${active.displayName}; found ${matches.length}.`);
+    return matches[0];
+  }
+
+  private async endActiveSession(): Promise<void> {
+    const active = this.requireActiveSession();
+    const state = await this.currentLifecycleState();
+    if (!state.ok) throw new Error(`Closeout blocked: ${state.message}`);
+    const sessionId = lifecycleSessionId(active.displayName);
+    const current = state.state.sessions.find((session) => session.sessionId === sessionId);
+    if (current?.phase === "closed") {
+      new Notice(`${active.displayName} is already closed; no lifecycle event was written.`);
+      return;
+    }
+    if (current?.phase === "closeout" || current?.phase === "reviewed") {
+      this.openSessionCloseoutReview(active);
+      return;
+    }
+    if (!current || (current.phase !== "live" && current.phase !== "paused")) {
+      throw new Error(`End Session requires live or paused state; current state is ${current?.phase ?? "idle"}.`);
+    }
+    const selection = await this.selectionAuthorization(active);
+    const contextManifest = await this.findContextManifest(active, selection.authorization.reviewId);
+    const contextContents = await this.app.vault.read(contextManifest);
+    const contextFrontmatter = asRecord(this.app.metadataCache.getFileCache(contextManifest)?.frontmatter);
+    const contextId = frontmatterField(contextContents, "id") ?? contextFrontmatter.id;
+    if (typeof contextId !== "string") throw new Error(`Context manifest ${contextManifest.path} has no stable id.`);
+    const evidenceJsonl = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
+    const proposalJsonl = await this.readOptionalLedger(VAULT_PATHS.proposalLedger);
+    const evidence = evidenceJsonl
+      ? parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence"] }).filter((record): record is EvidenceRecord => record.recordKind === "evidence" && record.sessionOrConcern === active.displayName)
+      : [];
+    const references: CloseoutRecordReference[] = evidence.map((record) => ({
+      kind: record.evidenceType === "open-question" ? "open-question" as const : record.evidenceType === "ruling" ? "ruling" as const : record.evidenceType === "integration-failure" ? "integration-failure" as const : "evidence" as const,
+      recordId: record.id,
+      sourceHash: record.fingerprint
+    }));
+    if (proposalJsonl) {
+      const proposals = parseLedgerJsonl(proposalJsonl, { allowedRecordKinds: ["proposal"] }).filter((record) => record.recordKind === "proposal");
+      const evidenceIds = new Set(evidence.map((record) => record.id));
+      for (const proposal of proposals) {
+        if (proposal.evidenceIds.some((id) => evidenceIds.has(id))) references.push({ kind: "canon-proposal", recordId: proposal.id, sourceHash: proposal.fingerprint });
+      }
+    }
+    const lifecyclePlan = buildLifecycleTransitionProposal({
+      currentLifecycleJsonl: await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger),
+      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      request: { sessionId, to: "closeout", actor: "DM", timestamp: new Date().toISOString() }
+    });
+    if (lifecyclePlan.status === "blocked") throw new Error(`Closeout blocked [${lifecyclePlan.code}]: ${lifecyclePlan.message}`);
+    if (lifecyclePlan.status !== "applied" || !lifecyclePlan.proposal || !lifecyclePlan.events[0]) throw new Error("Closeout transition did not produce an event.");
+    const event = lifecyclePlan.events[lifecyclePlan.events.length - 1]!;
+    const packet = buildCloseoutPacket({
+      sessionId,
+      lifecycleHeadHash: event.eventHash,
+      contextManifestId: contextId,
+      contextManifestHash: contentHash(contextContents),
+      recordReferences: references,
+      generation: {
+        generator: VC4_GENERATOR,
+        generatedAt: event.timestamp,
+        reviewOwner: "DM",
+        retentionClassification: "session-closeout",
+        cleanupPolicy: "Retain until reviewed and canonical promotion decisions are recorded."
+      }
+    });
+    const rendered = renderCloseoutProposalMarkdown(packet);
+    const path = `${active.roomPath}/${rendered.deterministicFilename}`;
+    const existing = this.fileAt(path);
+    if (existing && (await this.app.vault.read(existing)) !== rendered.contents) throw new Error(`Closeout packet collision at ${path}; existing bytes differ.`);
+    const proposal = {
+      ...lifecyclePlan.proposal,
+      ...(existing ? {} : { operations: [...lifecyclePlan.proposal.operations, { kind: "create" as const, path, contents: rendered.contents }] }),
+      evidenceSources: [
+        { path: contextManifest.path, contentHash: contentHash(contextContents) },
+        ...(evidenceJsonl ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(evidenceJsonl) }] : []),
+        ...(proposalJsonl ? [{ path: VAULT_PATHS.proposalLedger, contentHash: contentHash(proposalJsonl) }] : [])
+      ]
+    };
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    await this.openFile(this.fileAt(path));
+    new Notice(`${active.displayName} entered closeout; proposal packet created without canonical rewrites.`, 8000);
+  }
+
+  private async openAiWorkbench(): Promise<void> {
+    const policy = this.fileAt(AI_POLICY_PATH);
+    if (!policy) throw new Error(`AI policy note is missing: ${AI_POLICY_PATH}`);
+    await this.openFile(policy);
+    new Notice(`AI Workbench is proposal-only and local-first. Evaluation corpus: ${AI_EVALUATION_CORPUS_PATH}`, 9000);
+  }
+
+  private openSessionCloseoutReview(active: { roomPath: string; displayName: string }): void {
+    const match = /^1-Campaign\/Sessions\/Session ([1-9]\d*)$/u.exec(active.roomPath);
+    if (!match) throw new Error("Reviewed closeout requires an exact numbered session room.");
+    const session = Number(match[1]);
+    const receiptRoot = `9-System/Recovery/campaign-closeout/session-${session}/`;
+    const receipts = this.app.vault.getFiles().filter((file) => file.path.startsWith(receiptRoot) && file.extension === "json");
+    if (receipts.length === 0) {
+      throw new Error(`Closeout needs a reviewed, sealed and applied transaction with a verified receipt under ${receiptRoot}. Complete ${active.roomPath}/${active.displayName} Promotion Review.md and the Post-Game Shutdown Ritual first. No lifecycle or canonical owner was changed.`);
+    }
+    this.openWorkflowModal(
+      "Close reviewed session",
+      "Select an existing applied closeout receipt. The played journal, table log, named approval, sealed transaction, current owners and recovery backups must verify. Review the exact lifecycle append before executing; this does not apply or promote campaign changes.",
+      [{ id: "receipt", label: "Applied closeout receipt", type: "select", required: true, value: receipts[0]?.path, options: Object.fromEntries(receipts.map((file) => [file.path, file.path])) }],
+      "Verify and review closure",
+      async (values) => {
+        const receiptPath = stringValue(values, "receipt");
+        if (!receipts.some((file) => file.path === receiptPath)) throw new Error("Select one of the displayed closeout receipts.");
+        const verification = await this.verifySessionCloseout(active, session, receiptPath);
+        const plan = buildClosedSessionProposal({
+          currentLifecycleJsonl: await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger),
+          currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+          sessionId: lifecycleSessionId(active.displayName),
+          actor: verification.approvedBy,
+          timestamp: new Date().toISOString(),
+          sourceHashes: Object.fromEntries(verification.sources.map((source) => [source.path, source.contentHash]))
+        });
+        if (plan.status === "blocked") throw new Error(plan.message);
+        if (plan.status === "unchanged") return;
+        this.reviewProposal({ ...plan.proposal, evidenceSources: verification.sources.filter((source) => !source.path.startsWith(".tmp/")) }, async () => {
+          const current = this.requireActiveSession();
+          if (current.roomPath !== active.roomPath || current.displayName !== active.displayName) throw new Error("Active session changed after closeout review.");
+          const refreshed = await this.verifySessionCloseout(active, session, receiptPath);
+          if (JSON.stringify(refreshed) !== JSON.stringify(verification)) throw new Error("Closeout sources changed after review; preview the closure again.");
+        });
+      }
+    );
+  }
+
+  private async verifySessionCloseout(active: { roomPath: string; displayName: string }, session: number, receiptPath: string): Promise<{ approvedBy: string; sources: Array<{ path: string; contentHash: string }> }> {
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof FileSystemAdapter)) throw new Error("Closeout verification requires the local vault filesystem.");
+    const root = adapter.getBasePath();
+    const script = `${root}/9-System/Apps/veiled-chicago-control-plane/scripts/verify-session-closeout.py`;
+    if (!existsSync(script)) throw new Error("The maintained closeout verification bridge is missing from the vault mirror.");
+    const python = process.env.PYTHON_BIN || (existsSync("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
+    const output = await new Promise<string>((resolve, reject) => {
+      const child = execFile(python, [script, "--vault", root, "--receipt", receiptPath, "--session", String(session), "--room", active.roomPath],
+        { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: this.settings.scriptTimeoutSeconds * 1000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+        (error, stdout, stderr) => {
+          this.activeChildren.delete(child);
+          if (this.unloading) { reject(new Error("The Control Plane unloaded during closeout verification.")); return; }
+          if (error) { reject(new Error(this.redactLocalOutput(stdout.trim() || stderr.trim() || error.message))); return; }
+          resolve(stdout);
+        });
+      this.activeChildren.add(child);
+    });
+    const result = asRecord(JSON.parse(output));
+    if (result.schema !== "vcg-session-closeout-verification/v1" || result.ok !== true || result.session_number !== session || result.room_path !== active.roomPath || result.receipt_path !== receiptPath || typeof result.approved_by !== "string" || !result.approved_by.trim() || !Array.isArray(result.evidence_sources) || result.evidence_sources.length < 4) {
+      throw new Error("Closeout verifier returned an invalid or mismatched result.");
+    }
+    const sources = result.evidence_sources.map((value) => {
+      const source = asRecord(value);
+      if (typeof source.path !== "string" || normalizeVaultPath(source.path) !== source.path || typeof source.contentHash !== "string" || !/^[a-f0-9]{64}$/u.test(source.contentHash)) throw new Error("Closeout verifier returned invalid evidence.");
+      return { path: source.path, contentHash: source.contentHash };
+    });
+    if (new Set(sources.map((source) => source.path)).size !== sources.length || !sources.some((source) => source.path === receiptPath)) throw new Error("Closeout verifier omitted or duplicated receipt evidence.");
+    return { approvedBy: result.approved_by, sources };
+  }
+
+  private currentTableEntity(): CurrentTableEntity | null {
+    const activeFile = this.app.workspace.getActiveFile();
+    if (!activeFile) return null;
+    const derived = deriveEntityType(activeFile.path);
+    if (derived === "npc" || derived === "location" || derived === "faction") {
+      return { type: derived, path: activeFile.path };
+    }
+    if (activeFile.path === CURRENT_LEADS_PATH) return { type: "lead", path: activeFile.path };
+    if (activeFile.path.startsWith(`${VAULT_PATHS.handoutsRoot}/`)) {
+      const metadata = asRecord(this.app.metadataCache.getFileCache(activeFile)?.frontmatter);
+      const reviewed =
+        metadata.audience === "players" &&
+        metadata.canon_status === "canonical" &&
+        metadata.retrieval_scope === "live" &&
+        strictFrontmatterTrue(metadata.party_released) &&
+        strictFrontmatterTrue(metadata.issued);
+      return { type: "handout", path: activeFile.path, reviewState: reviewed ? "reviewed" : "unreviewed" };
+    }
+    if (activeFile.path.includes("/Assets/Maps/") || ["png", "jpg", "jpeg", "webp", "svg"].includes(activeFile.extension.toLowerCase())) {
+      return { type: "map", path: activeFile.path };
+    }
+    if (/encounter/i.test(activeFile.basename)) return { type: "encounter", path: activeFile.path };
+    if (/ruling/i.test(activeFile.basename)) return { type: "ruling", path: activeFile.path };
+    return { type: "other", path: activeFile.path };
+  }
+
+  private async tableOperationContext(): Promise<Parameters<typeof rankTableOperations>[0]> {
+    const active = this.activeSession();
+    const state = await this.currentLifecycleState();
+    let phase: SessionPhase = "idle";
+    if (state.ok && active) {
+      phase = state.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName))?.phase ?? "idle";
+    }
+    const audioFiles = this.app.vault.getFiles().filter((file) => APPROVED_AUDIO_EXTENSIONS.has(file.extension.toLowerCase()));
+    const handouts = this.eligiblePlayerHandouts();
+    return {
+      phase,
+      activeSessionId: active ? lifecycleSessionId(active.displayName) : null,
+      activeRoomPath: active?.roomPath ?? null,
+      currentEntity: this.currentTableEntity(),
+      capabilities: {
+        "map-viewer": {
+          enabled: this.settings.mapIntegrationEnabled,
+          availability: "unavailable",
+          diagnostic: "Loopback map server was not probed; the native map-note fallback remains available."
+        },
+        "encounter-tracker": {
+          enabled: true,
+          availability: "unavailable",
+          diagnostic: "No reviewed adapter binds an encounter note to the installed tracker; inspect the native note instead."
+        },
+        "dice-roller": {
+          enabled: true,
+          availability: this.commandAvailable("obsidian-dice-roller:open-view") ? "available" : "unavailable",
+          diagnostic: "The installed Dice Roller command is the bounded route."
+        },
+        "audio-queue": {
+          enabled: this.settings.audioIntegrationEnabled,
+          availability: audioFiles.length > 0 ? "available" : "unavailable",
+          diagnostic: audioFiles.length > 0 ? undefined : "No allowlisted local audio files were found."
+        },
+        "player-handoff": {
+          enabled: this.settings.handoffExportEnabled,
+          availability: handouts.length > 0 ? "available" : "unavailable",
+          diagnostic: handouts.length > 0 ? undefined : "No issued whole-party player handout passed the publication contract."
+        }
+      }
+    };
+  }
+
+  private async openTableOperations(): Promise<void> {
+    const context = await this.tableOperationContext();
+    const plans = rankTableOperations(context);
+    const planById = new Map<string, TableActionPlan>(plans.map((plan) => [plan.id, plan]));
+    const actions: ControlAction[] = plans.map((plan) => ({
+      id: `table-${plan.id}`,
+      title: plan.title,
+      description: `${plan.description} ${plan.reason}`,
+      group: "Live operations",
+      icon: plan.mutates ? "notebook-pen" : "arrow-up-right",
+      kind: "workflow",
+      route: "session",
+      verb: plan.mutates ? "CAPTURE" : "OPEN",
+      keywords: [plan.keyboardLabel, plan.executionMode, plan.state],
+      allowedSources: ["view", "command"]
+    }));
+    let modal: ControlActionSearchModal;
+    modal = new ControlActionSearchModal(this.app, {
+      actions,
+      favoriteActionIds: [],
+      recentActions: [],
+      opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      getAvailability: (action) => {
+        const plan = planById.get(action.id.slice("table-".length));
+        return plan && plan.state !== "blocked"
+          ? { available: true, reason: plan.reason }
+          : { available: false, reason: plan?.reason ?? "Table route is no longer available." };
+      },
+      onChoose: (action) => {
+        const plan = planById.get(action.id.slice("table-".length));
+        if (plan) void this.executeTableOperation(plan);
+      },
+      onUnavailable: (action, reason) => {
+        new Notice(`${action.title}: ${reason}`, 8000);
+        this.announceToViews(`${action.title} blocked. ${reason}`);
+      },
+      onDismiss: () => this.pendingCommandSearchModals.delete(modal)
+    });
+    this.pendingCommandSearchModals.add(modal);
+    modal.open();
+  }
+
+  private async executeTableOperation(plan: TableActionPlan): Promise<void> {
+    if (plan.state === "blocked") throw new Error(plan.reason);
+    const target = plan.steps[0]?.targetPath ? this.fileAt(plan.steps[0].targetPath) : null;
+    if (target && ["open-npc", "open-location", "open-map", "inspect-encounter"].includes(plan.id)) {
+      await this.openFile(target);
+      return;
+    }
+    switch (plan.id as TableActionId) {
+      case "capture-table-fact":
+        await this.openEvidenceCapture({ title: "Capture table fact", description: "Record one observed table fact. The append-only record and its receipt do not change canon.", evidenceType: "table-fact", authorityMode: "played-observation", runtimeOrigin: "control-plane:table-fact", payloadLabel: "Verbatim observed fact", defaultAudience: "dm" });
+        return;
+      case "open-npc":
+      case "open-location":
+        await this.executeAction("open-entity-navigator", "view");
+        return;
+      case "open-map":
+        await this.openFile(this.fileAt(VAULT_PATHS.mapRegistry));
+        return;
+      case "inspect-encounter":
+        await this.openFile(this.fileAt(VAULT_PATHS.combatDashboard));
+        return;
+      case "start-encounter":
+        throw new Error("Encounter start is blocked until a reviewed adapter can bind one explicit encounter note; no tracker state was changed.");
+      case "roll":
+        await this.executeAction("open-dice-tray", "view");
+        return;
+      case "queue-audio":
+        this.openAudioQueue();
+        return;
+      case "reveal-reviewed-handout":
+        await this.openPlayerHandoff("reveal");
+        return;
+      case "inspect-current-leads":
+        await this.openFile(this.fileAt(CURRENT_LEADS_PATH));
+        return;
+      case "record-condition":
+      case "record-damage":
+      case "record-custody":
+        this.openTableStateCapture(plan.id.replace("record-", ""));
+        return;
+      case "add-unresolved-question":
+        await this.openEvidenceCapture({ title: "Capture open question", description: "Record the unresolved question exactly. No answer or consequence is inferred.", evidenceType: "open-question", authorityMode: "played-observation", runtimeOrigin: "control-plane:open-question", payloadLabel: "Unresolved question", defaultAudience: "dm" });
+        return;
+      case "report-integration-failure":
+        await this.openEvidenceCapture({ title: "Report integration failure", description: "Record the unavailable capability and exact observed failure. This never records fabricated success.", evidenceType: "integration-failure", authorityMode: "played-observation", runtimeOrigin: "control-plane:integration-failure", payloadLabel: "Observed integration failure", defaultAudience: "dm" });
+        return;
+    }
+  }
+
+  private openTableStateCapture(defaultKind?: string): void {
+    const active = this.requireActiveSession();
+    this.openWorkflowModal(
+      "Record condition, damage, or custody",
+      "Capture one explicit subject-state observation. The record remains evidence and emits one receipt; it does not rewrite an entity owner.",
+      [
+        { id: "kind", label: "State kind", type: "select", required: true, value: defaultKind ?? "condition", options: { condition: "Condition", damage: "Damage", custody: "Custody" } },
+        { id: "actor", label: "Actor", type: "text", required: true, value: "DM" },
+        { id: "subject", label: "Subject path or stable name", type: "text", required: true, placeholder: "Explicit subject" },
+        { id: "value", label: "Verbatim state", type: "textarea", required: true }
+      ],
+      "Capture state evidence",
+      async (values) => {
+        const kind = stringValue(values, "kind");
+        if (kind !== "condition" && kind !== "damage" && kind !== "custody") throw new Error("State kind is invalid.");
+        const subject = stringValue(values, "subject");
+        const payload = `${kind}; subject=${subject}; ${stringValue(values, "value")}`;
+        const timestamp = new Date().toISOString();
+        const record = createEvidenceRecord({ evidenceType: "table-fact", authorityMode: "played-observation", audience: "dm", actor: stringValue(values, "actor"), sessionOrConcern: active.displayName, source: { runtimeOrigin: "control-plane:table-state" }, sourceSnapshotHash: sha256Hex(payload), payloadVerbatim: payload, captureTimestamp: timestamp });
+        const plan = buildCaptureEvidenceMutation({ record, currentEvidenceJsonl: await this.readOptionalLedger(VAULT_PATHS.evidenceLedger), currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger), receiptActor: stringValue(values, "actor"), timestamp });
+        await this.executeLedgerMutationPlan(plan, `Record ${kind} ${record.id}`);
+      }
+    );
+  }
+
+  private eligiblePlayerHandouts(): TFile[] {
+    const root = this.app.vault.getAbstractFileByPath(VAULT_PATHS.handoutsRoot);
+    if (!(root instanceof TFolder)) return [];
+    return root.children
+      .filter((child): child is TFile => child instanceof TFile && child.extension.toLowerCase() === "md")
+      .filter((file) => {
+        const metadata = asRecord(this.app.metadataCache.getFileCache(file)?.frontmatter);
+        const audience = metadata.audience === "players" || metadata.audience === "both";
+        const scope = metadata.retrieval_scope === "live" || metadata.retrieval_scope === "reference";
+        return audience && metadata.canon_status === "canonical" && scope && strictFrontmatterTrue(metadata.party_released) && strictFrontmatterTrue(metadata.issued);
+      })
+      .sort((left, right) => left.path.localeCompare(right.path));
+  }
+
+  private openAudioQueue(): void {
+    const files = this.app.vault.getFiles().filter((file) => APPROVED_AUDIO_EXTENSIONS.has(file.extension.toLowerCase())).sort((left, right) => left.path.localeCompare(right.path));
+    if (files.length === 0) {
+      new Notice("Audio queue blocked: no allowlisted local audio files exist. No playback was attempted.", 9000);
+      this.announceToViews("Audio queue blocked; no local audio files were found.");
+      return;
+    }
+    this.openWorkflowModal(
+      "Queue audio",
+      "Queueing appends one receipt and opens the selected local file for manual playback. There is no autoplay or network call.",
+      [{ id: "audio", label: "Audio cue", type: "select", required: true, value: files[0]?.path, options: Object.fromEntries(files.map((file) => [file.path, file.path])) }],
+      "Queue cue",
+      async (values) => {
+        const path = stringValue(values, "audio");
+        const file = this.fileAt(path);
+        if (!file || !APPROVED_AUDIO_EXTENSIONS.has(file.extension.toLowerCase())) throw new Error("Selected audio file is no longer allowlisted.");
+        const resultHash = contentHash(`${file.path}\n${file.stat.size}\n${file.stat.mtime}`);
+        await this.executeOperationalReceipt({ operation: "audio.queue", mutationId: `audio:${sha256Hex(file.path).slice(0, 24)}`, subjectIds: [sha256Hex(file.path)], resultHash, actor: "DM" });
+        await this.openFile(file);
+        new Notice(`Audio queued and opened for manual playback: ${file.path}.`, 7000);
+      }
+    );
+  }
+
+  private async openPlayerHandoff(mode: "generate" | "reveal"): Promise<void> {
+    const handouts = this.eligiblePlayerHandouts();
+    if (handouts.length === 0) throw new Error("No issued whole-party player handout passed the audience, canon, scope, release, and issued gates.");
+    this.openWorkflowModal(
+      mode === "reveal" ? "Reveal reviewed handout" : "Generate player-safe handoff",
+      "Only a direct child of the central Handouts root with canonical, live, whole-party release metadata is eligible. The exporter verifies links and source hashes before any reveal.",
+      [{ id: "source", label: "Issued handout", type: "select", required: true, value: handouts[0]?.path, options: Object.fromEntries(handouts.map((file) => [file.path, file.path])) }],
+      mode === "reveal" ? "Verify and reveal" : "Generate preview",
+      async (values) => {
+        const sourcePath = stringValue(values, "source");
+        const source = this.eligiblePlayerHandouts().find((file) => file.path === sourcePath);
+        if (!source) throw new Error("The selected handout no longer passes the player-safe publication contract.");
+        const receipt = await this.runPlayerExport(source);
+        await this.executeOperationalReceipt({
+          operation: mode === "reveal" ? "handoff.reveal" : "handoff.generate",
+          mutationId: `handoff:${mode}:${receipt.source_sha256}:${receipt.rendered_sha256}`,
+          subjectIds: [receipt.source_sha256, receipt.rendered_sha256],
+          resultHash: receipt.rendered_sha256,
+          actor: "DM"
+        });
+        if (mode === "reveal") {
+          await this.openFile(source);
+          new Notice(`Player-safe preview verified; reviewed handout opened: ${source.path}.`, 8000);
+        } else {
+          new Notice(`Player-safe preview generated and receipt verified for ${source.path}.`, 8000);
+        }
+      }
+    );
+  }
+
+  private async runPlayerExport(source: TFile): Promise<PlayerExportReceipt> {
+    if (!(this.app.vault.adapter instanceof FileSystemAdapter)) throw new Error("Player export requires a local filesystem adapter.");
+    const adapter = this.app.vault.adapter;
+    const root = adapter.getBasePath();
+    const sourceHash = contentHash(await this.app.vault.read(source));
+    const safeStem = source.basename.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!safeStem) throw new Error("The selected handout has no safe deterministic filename stem.");
+    const outputPath = `${PLAYER_EXPORT_ROOT}/${safeStem}-player-preview.md`;
+    const receiptPath = `${outputPath}.receipt.json`;
+    const validateReceipt = async (): Promise<PlayerExportReceipt | null> => {
+      if (!(await adapter.exists(receiptPath))) return null;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await adapter.read(receiptPath));
+      } catch {
+        throw new Error(`Player export receipt is malformed: ${receiptPath}`);
+      }
+      const value = asRecord(parsed);
+      if (value.schema_version !== 1 || value.artifact_type !== "player-safe-preview" || value.preview_only !== true || value.source_path !== source.path || value.source_sha256 !== sourceHash || typeof value.rendered_sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.rendered_sha256 as string) || typeof value.deterministic_filename !== "string" || value.audience !== "players" || value.canon_status !== "reviewed-source-preview") {
+        throw new Error(`Player export receipt failed its structural or source-hash contract: ${receiptPath}`);
+      }
+      if (!(await adapter.exists(outputPath)) || contentHash(await adapter.read(outputPath)) !== value.rendered_sha256) {
+        throw new Error(`Player export output is missing or changed: ${outputPath}`);
+      }
+      if (contentHash(await this.app.vault.read(source)) !== sourceHash) {
+        throw new Error(`Player export source changed before verification: ${source.path}`);
+      }
+      return value as unknown as PlayerExportReceipt;
+    };
+    // Rebuild each preview so linked-source release and audience changes are revalidated.
+    const scriptPath = `${root}/${PLAYER_EXPORT_SCRIPT}`;
+    if (!existsSync(scriptPath)) throw new Error(`Player export script is missing: ${PLAYER_EXPORT_SCRIPT}`);
+    await new Promise<void>((resolve, reject) => {
+      let child: ChildProcess;
+      child = execFile(
+        "/opt/homebrew/bin/python3",
+        [scriptPath, "--vault", root, "player-export", source.path, "--output", outputPath],
+        { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: this.settings.scriptTimeoutSeconds * 1000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+        (error, stdout, stderr) => {
+          this.activeChildren.delete(child);
+          if (this.unloading) {
+            reject(new Error("The Control Plane unloaded before player-safe export completed."));
+            return;
+          }
+          if (error) {
+            reject(new Error(this.redactLocalOutput(stderr.trim() || stdout.trim() || error.message)));
+            return;
+          }
+          resolve();
+        }
+      );
+      this.activeChildren.add(child);
+    });
+    const receipt = await validateReceipt();
+    if (!receipt) throw new Error(`Player export completed without a durable receipt: ${receiptPath}`);
+    return receipt;
+  }
+
+  private async executeOperationalReceipt(input: {
+    operation: string;
+    mutationId: string;
+    subjectIds: readonly string[];
+    resultHash: string;
+    actor: string;
+  }): Promise<MutationReceiptRecord> {
+    const current = await this.readOptionalLedger(VAULT_PATHS.receiptLedger);
+    const records = parseLedgerJsonl(current ?? "", { allowedRecordKinds: ["receipt"] }).filter((record): record is MutationReceiptRecord => record.recordKind === "receipt");
+    const existing = records.find((record) => record.operation === input.operation && record.mutationId === input.mutationId);
+    if (existing) return existing;
+    const receipt = createMutationReceiptRecord({ ...input, timestamp: new Date().toISOString() });
+    const serialized = serializeLedgerRecord(receipt);
+    const proposal: MutationProposal = {
+      id: `vc4-receipt-${sha256Hex(`${input.operation}:${input.mutationId}`).slice(0, 24)}`,
+      title: `Record ${input.operation} receipt`,
+      summary: `Append one visible receipt for ${input.operation}; no canonical file is a mutation target.`,
+      phase: "propose",
+      canonImpact: "none",
+      operations: [{ kind: current === null ? "create" : "append", path: VAULT_PATHS.receiptLedger, contents: serialized }]
+    };
+    validateProposal(proposal);
+    await this.executeCandidateProposal(proposal);
+    return receipt;
+  }
+
+  private async executeLedgerMutationPlan(plan: LedgerMutationPlan, label: string): Promise<void> {
+    if (plan.status === "duplicate") {
+      new Notice(`${label}: duplicate or already-recorded conflict; no write was made.`, 7000);
+      this.announceToViews(`${label}: no-op; duplicate evidence was not written.`);
+      return;
+    }
+    if (!plan.proposal) throw new Error(`${label} did not compile a reviewed append proposal.`);
+    await this.executeCandidateProposal(plan.proposal);
+    if (plan.status === "conflict") {
+      new Notice(`${label}: conflict recorded and downstream authority remains blocked.`, 10000);
+      this.announceToViews(`${label}: conflict recorded; no canon unlock occurred.`);
+    }
+  }
+
+  private async executeCandidateProposal(proposal: MutationProposal): Promise<void> {
+    const capture = async (path: string): Promise<ReturnType<typeof buildTargetBaseline>> => {
+      const target = this.app.vault.getAbstractFileByPath(path);
+      if (target instanceof TFolder) return buildTargetBaseline(path, "folder", null, null, null);
+      if (!(target instanceof TFile)) return buildTargetBaseline(path, "missing", null, null, null);
+      const contents = await this.app.vault.read(target);
+      return buildTargetBaseline(path, "file", contents, target.stat.mtime, target.stat.size);
+    };
+    const [targetBaselines, evidenceBaselines] = await Promise.all([
+      Promise.all(proposal.operations.map((operation) => capture(operation.path))),
+      Promise.all((proposal.evidenceSources ?? []).map((source) => capture(source.path)))
+    ]);
+    const reviewed: ReviewedMutationProposal = { ...proposal, targetBaselines, evidenceBaselines };
+    validateReviewedProposal(reviewed);
+    await this.executeReviewedProposal(reviewed);
+  }
+
   private requireActiveSession(): { roomPath: string; displayName: string } {
     const active = this.activeSession();
     if (!active) throw new Error("Select an explicit active session room first.");
     return active;
   }
 
-  private reviewProposal(proposal: MutationProposal): void {
+  private reviewProposal(proposal: MutationProposal, beforeExecute?: () => Promise<void>): void {
+    const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: ProposalReviewModal;
     modal = new ProposalReviewModal(
       this.app,
       proposal,
-      (reviewed) => this.executeReviewedProposal(reviewed),
-      () => this.pendingProposalModals.delete(modal)
+      async (reviewed) => {
+        await beforeExecute?.();
+        await this.executeReviewedProposal(reviewed);
+      },
+      () => this.pendingProposalModals.delete(modal),
+      focusOpener
     );
     this.pendingProposalModals.add(modal);
     modal.open();
@@ -2615,6 +4364,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     submitLabel: string,
     onSubmit: (values: WorkflowValues) => Promise<void> | void
   ): void {
+    const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: WorkflowFormModal;
     modal = new WorkflowFormModal(
       this.app,
@@ -2622,8 +4372,17 @@ export default class VeiledChicagoControlPlane extends Plugin {
       description,
       fields,
       submitLabel,
-      onSubmit,
-      () => this.pendingWorkflowModals.delete(modal)
+      async (values) => {
+        const priorOpener = this.modalChainOpener;
+        this.modalChainOpener = focusOpener;
+        try {
+          await onSubmit(values);
+        } finally {
+          this.modalChainOpener = priorOpener;
+        }
+      },
+      () => this.pendingWorkflowModals.delete(modal),
+      focusOpener
     );
     this.pendingWorkflowModals.add(modal);
     modal.open();
@@ -2646,7 +4405,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     const appends: Array<{ path: string; before: string; expected: string }> = [];
     try {
       if (this.settings.proposalReplayIds.includes(proposal.id)) {
-        throw new Error(`Proposal ${proposal.id} has already executed or attempted execution; create a new proposal to retry.`);
+        throw new Error(`Proposal ${proposal.id} has already executed or has an unsafe rollback state; create a new proposal to retry.`);
       }
       const plan = await Promise.all(proposal.operations.map(async (operation, index) => {
         this.preflightParentFolders(operation.path);
@@ -2708,10 +4467,13 @@ export default class VeiledChicagoControlPlane extends Plugin {
       if (this.unloading) throw new Error("The plugin unloaded before the transaction receipt was recorded.");
       await this.recordTransaction(proposal, true);
       new Notice(`${proposal.title}: applied ${plan.length} reviewed operation(s).`, 7000);
+      this.announceToViews(
+        `${proposal.title}: applied ${plan.length} reviewed operation(s); transaction ${proposal.id} recorded.`
+      );
     } catch (error) {
       const rollbackErrors = await this.rollbackProposal(createdFiles, appends);
       try {
-        await this.recordTransaction(proposal, false);
+        await this.recordTransaction(proposal, false, rollbackErrors.length > 0);
       } catch (receiptError) {
         rollbackErrors.push(
           `transaction receipt could not be saved: ${receiptError instanceof Error ? receiptError.message : String(receiptError)}`
@@ -2719,6 +4481,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       }
       const message = error instanceof Error ? error.message : String(error);
       const detail = rollbackErrors.length > 0 ? ` Rollback attention: ${rollbackErrors.join("; ")}` : " Rollback completed.";
+      this.announceToViews(`${proposal.title} failed.${detail}`);
       throw new Error(`${message}.${detail}`);
     } finally {
       this.transactionInProgress = false;
@@ -2813,7 +4576,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return errors;
   }
 
-  private async recordTransaction(proposal: MutationProposal, ok: boolean): Promise<void> {
+  private async recordTransaction(proposal: MutationProposal, ok: boolean, lockReplay = false): Promise<void> {
     const record: TransactionRecord = {
       id: proposal.id,
       title: proposal.title,
@@ -2826,10 +4589,12 @@ export default class VeiledChicagoControlPlane extends Plugin {
       record,
       ...this.settings.recentTransactions.filter((candidate) => candidate.id !== proposal.id)
     ].slice(0, 12);
-    this.settings.proposalReplayIds = [
-      proposal.id,
-      ...this.settings.proposalReplayIds.filter((candidate) => candidate !== proposal.id)
-    ].slice(0, 256);
+    if (ok || lockReplay) {
+      this.settings.proposalReplayIds = [
+        proposal.id,
+        ...this.settings.proposalReplayIds.filter((candidate) => candidate !== proposal.id)
+      ].slice(0, 256);
+    }
     await this.saveSettings();
   }
 

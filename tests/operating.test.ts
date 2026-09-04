@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import {
   buildDeclarationProposal,
+  buildDeclarationSelectionProposal,
   buildEventProposal,
   buildManagedNoteProposal,
   buildRunProposal as buildRunProposalRaw,
@@ -19,6 +20,7 @@ import {
   normalizeVaultPath,
   operationTargetPrecondition,
   parseExplicitNextSession,
+  parsePlayerDeclarations,
   resolveOperationMode,
   targetMatchesBaseline,
   validateControlResult,
@@ -31,6 +33,21 @@ import { CONTROL_ACTIONS } from "../src/actions";
 
 function expectThrow(callback: () => unknown, message: RegExp): void {
   assert.throws(callback, message);
+}
+
+function declarationBlock(
+  id: string,
+  disposition: "accepted" | "combined" | "delegated" | "deferred" | "player-named" = "accepted",
+  wording = `The table chooses ${id}.`,
+  speaker = "The table"
+): string {
+  return (
+    `<!-- vcg:declaration ${id} -->\n` +
+    `- **Speaker / owner:** ${speaker}\n` +
+    `- **Verbatim wording:** ${wording}\n` +
+    `- **Disposition:** ${disposition}\n` +
+    `- **Status:** confirmed player input; not itself a played outcome`
+  );
 }
 
 const defaultCurrentStateSource =
@@ -59,8 +76,9 @@ assert.equal(normalizeSessionRoomPath("1-Campaign/Sessions/Session 9"), "1-Campa
 expectThrow(() => normalizeSessionRoomPath("1-Session Journals/Session 9"), /must live below/);
 expectThrow(
   () => normalizeSessionRoomPath("1-Campaign/Sessions/_future-planning/Session 12"),
-  /future-planning source packet/
+  /future-planning/
 );
+expectThrow(() => normalizeSessionRoomPath("1-Campaign/Sessions/Future Sessions"), /aggregate Future Sessions/);
 assert.equal(normalizeSessionDisplayName("1-Campaign/Sessions/Session 9", "Session 9"), "Session 9");
 expectThrow(
   () => normalizeSessionDisplayName("1-Campaign/Sessions/Session 9", "../Session 9"),
@@ -217,7 +235,7 @@ assert.equal(room.operations.length, 7);
 assert.ok(room.operations.every((operation) => operation.kind === "create"));
 assert.ok(room.operations.every((operation) => operation.path.startsWith("1-Campaign/Sessions/Session 9/")));
 assert.ok(room.operations.every((operation) => !operation.contents.includes("next_session:")));
-assert.match(room.operations[0]?.contents ?? "", /exactly one supported selection authority/);
+assert.match(room.operations[0]?.contents ?? "", /latest selection evidence validates/);
 assert.match(room.operations[1]?.contents ?? "", /Markdown controls are navigation-only/);
 assert.doesNotMatch(room.operations[1]?.contents ?? "", /actions:.*(?:capture-player-declaration|generate-session-run)/);
 assert.match(room.operations[2]?.contents ?? "", /vcg:selection <declaration-id>/);
@@ -234,6 +252,27 @@ const declaration = buildDeclarationProposal({
 });
 assert.match(declaration.operations[0]?.contents ?? "", /vcg:declaration/);
 assert.match(declaration.operations[0]?.contents ?? "", /We go to the laboratory\./);
+assert.deepEqual(parsePlayerDeclarations(declaration.operations[0]?.contents ?? "")[0], {
+  id: "vcg-test-declaration",
+  speaker: "The table",
+  wording: "We go to the laboratory.",
+  disposition: "accepted",
+  structureValid: true,
+  activating: true
+});
+expectThrow(
+  () =>
+    buildDeclarationProposal({
+      roomPath: "1-Campaign/Sessions/Session 9",
+      displayName: "Session 9",
+      wording: "Unreviewed",
+      speaker: "The table",
+      disposition: "unclassified",
+      timestamp: "2026-08-29T20:01:00.000Z",
+      proposalId: "vcg-test-unclassified-declaration"
+    }),
+  /Declaration disposition must be one of/
+);
 
 expectThrow(
   () =>
@@ -251,7 +290,7 @@ expectThrow(
 const run = buildRunProposal({
   roomPath: "1-Campaign/Sessions/Session 9",
   displayName: "Session 9",
-  declarationEvidence: "<!-- vcg:declaration vcg-test -->",
+  declarationEvidence: declarationBlock("vcg-test", "accepted", "We follow the laboratory lead."),
   latestPlayedLabel: "Session 8",
   createdDate: "2026-08-29",
   proposalId: "vcg-test-run"
@@ -260,6 +299,8 @@ assert.match(run.operations[0]?.contents ?? "", /Conditional prep only/);
 assert.match(run.operations[0]?.contents ?? "", /Latest played record:\*\* Session 8/);
 assert.match(run.operations[0]?.contents ?? "", /Selection authority:\*\* verbatim player declaration/);
 assert.match(run.operations[0]?.contents ?? "", /Evidence marker:\*\* `vcg:declaration vcg-test`/);
+assert.match(run.operations[0]?.contents ?? "", /Reviewed disposition:\*\* accepted/);
+assert.match(run.operations[0]?.contents ?? "", /Player wording:\*\* We follow the laboratory lead\./);
 assert.match(run.operations[0]?.contents ?? "", /Current State snapshot:\*\* SHA-256/);
 assert.deepEqual(
   run.evidenceSources?.map(({ path }) => path),
@@ -272,7 +313,11 @@ const currentStateSelectionSource =
 const playerSelection = collectRunSelectionEvidence({
   roomPath: "1-Campaign/Sessions/Session 9",
   displayName: "Session 9",
-  decisionIntakeContents: "<!-- vcg:declaration vcg-structured-player -->",
+  decisionIntakeContents: declarationBlock(
+    "vcg-structured-player",
+    "player-named",
+    "We named the museum as our concern."
+  ),
   currentStateContents: "---\ndeployment_mode: player-selected\nselected_lead: ignored-without-dm-mode\n---\n"
 });
 assert.equal(playerSelection.length, 1);
@@ -301,8 +346,10 @@ assert.match(structuredPlayerRun.operations[0]?.contents ?? "", /vcg:declaration
 const explicitlySelectedPlayerEvidence = collectRunSelectionEvidence({
   roomPath: "1-Campaign/Sessions/Session 9",
   displayName: "Session 9",
-  decisionIntakeContents:
-    "<!-- vcg:declaration vcg-first -->\n<!-- vcg:declaration vcg-second -->\n<!-- vcg:selection vcg-first -->",
+  decisionIntakeContents: `${declarationBlock("vcg-first")}\n${declarationBlock(
+    "vcg-second",
+    "combined"
+  )}\n<!-- vcg:selection vcg-first -->`,
   currentStateContents: null
 });
 const explicitlySelectedPlayerRun = buildRunProposal({
@@ -316,26 +363,83 @@ const explicitlySelectedPlayerRun = buildRunProposal({
 assert.match(explicitlySelectedPlayerRun.operations[0]?.contents ?? "", /vcg:declaration vcg-first/);
 assert.match(explicitlySelectedPlayerRun.operations[0]?.contents ?? "", /vcg:selection vcg-first/);
 
+const selectionReceipt = buildDeclarationSelectionProposal({
+  roomPath: "1-Campaign/Sessions/Session 9",
+  displayName: "Session 9",
+  declarationId: "vcg-second",
+  decisionIntakeContents: explicitlySelectedPlayerEvidence[0]?.contents ?? "",
+  timestamp: "2026-08-29T20:05:00.000Z",
+  proposalId: "vcg-test-selection-receipt"
+});
+assert.match(selectionReceipt.operations[0]?.contents ?? "", /<!-- vcg:selection vcg-second -->/);
+assert.match(selectionReceipt.operations[0]?.contents ?? "", /Previous effective selection:\*\* `vcg-first`/);
+assert.match(selectionReceipt.operations[0]?.contents ?? "", /Decision Intake snapshot before append:\*\* SHA-256/);
+const changedDirectionContents = `${explicitlySelectedPlayerEvidence[0]?.contents ?? ""}${selectionReceipt.operations[0]?.contents ?? ""}`;
+const changedDirectionRun = buildRunProposal({
+  roomPath: "1-Campaign/Sessions/Session 9",
+  displayName: "Session 9",
+  selectionEvidence: [
+    {
+      authority: "player-declaration",
+      sourcePath: "1-Campaign/Sessions/Session 9/Session 9 Decision Intake.md",
+      contents: changedDirectionContents
+    }
+  ],
+  latestPlayedLabel: "Session 8",
+  createdDate: "2026-08-29",
+  proposalId: "vcg-test-changed-direction-run"
+});
+assert.match(changedDirectionRun.operations[0]?.contents ?? "", /Latest selection marker:\*\* `vcg:selection vcg-second`/);
+assert.match(changedDirectionRun.operations[0]?.contents ?? "", /Reviewed disposition:\*\* combined/);
+
+expectThrow(
+  () =>
+    buildDeclarationSelectionProposal({
+      roomPath: "1-Campaign/Sessions/Session 9",
+      displayName: "Session 9",
+      declarationId: "vcg-deferred",
+      decisionIntakeContents: declarationBlock("vcg-deferred", "deferred"),
+      timestamp: "2026-08-29T20:06:00.000Z",
+      proposalId: "vcg-test-deferred-selection"
+    }),
+  /inactive disposition 'deferred'/
+);
+
 for (const [label, contents, expected] of [
   [
     "missing selector",
-    "<!-- vcg:declaration vcg-first -->\n<!-- vcg:declaration vcg-second -->",
-    /Multiple player declarations require exactly one explicit standalone vcg:selection marker/
+    `${declarationBlock("vcg-first")}\n${declarationBlock("vcg-second")}`,
+    /Multiple player declarations require an explicit standalone vcg:selection marker/
   ],
   [
     "unknown selector",
-    "<!-- vcg:declaration vcg-first -->\n<!-- vcg:declaration vcg-second -->\n<!-- vcg:selection vcg-unknown -->",
-    /must name a declaration marker/
+    `${declarationBlock("vcg-first")}\n${declarationBlock("vcg-second")}\n<!-- vcg:selection vcg-unknown -->`,
+    /unknown declaration ID 'vcg-unknown'/
   ],
   [
-    "multiple selectors",
-    "<!-- vcg:declaration vcg-first -->\n<!-- vcg:declaration vcg-second -->\n<!-- vcg:selection vcg-first -->\n<!-- vcg:selection vcg-second -->",
-    /at most one standalone vcg:selection marker/
+    "duplicate declaration ids",
+    `${declarationBlock("vcg-duplicate")}\n${declarationBlock("vcg-duplicate", "combined")}`,
+    /duplicate declaration IDs/
   ],
   [
     "fenced selector",
-    "<!-- vcg:declaration vcg-first -->\n<!-- vcg:declaration vcg-second -->\n```markdown\n<!-- vcg:selection vcg-first -->\n```",
-    /Multiple player declarations require exactly one explicit standalone vcg:selection marker/
+    `${declarationBlock("vcg-first")}\n${declarationBlock("vcg-second")}\n\`\`\`markdown\n<!-- vcg:selection vcg-first -->\n\`\`\``,
+    /Multiple player declarations require an explicit standalone vcg:selection marker/
+  ],
+  [
+    "missing selection id",
+    `${declarationBlock("vcg-only")}\n<!-- vcg:selection -->`,
+    /selection marker is malformed or missing its declaration ID/
+  ],
+  [
+    "unclassified declaration",
+    "<!-- vcg:declaration vcg-unclassified -->",
+    /unclassified or structurally incomplete/
+  ],
+  [
+    "deferred declaration",
+    declarationBlock("vcg-deferred", "deferred"),
+    /inactive disposition 'deferred'/
   ]
 ] as const) {
   expectThrow(

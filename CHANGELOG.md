@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased local verification - 2026-09-04
+
+- Revalidate every player handoff through the transitive exporter, including reveal and cached previews.
+- Contain modal keyboard focus, restore visible error focus, and preserve all required session tabs regardless of the ordinary new-tab preference.
+- Complete the native session lifecycle only through a reviewed proposal bound to a fresh, verified applied closeout receipt; reject stale, mismatched or forged evidence and leave canonical owners unchanged.
+- Support the vault's explicit reviewed no-owner-change receipt contract while preserving normal transaction hashes and authority gates.
+- Correct narrow native action sizing, status-bar clearance and More-menu placement; preserve the original desktop and mobile boundaries.
+
+## 1.5.0 - 2026-08-31
+
+- Add the local-first Veiled Chicago 4.0 evidence ledger with append-only fact, selection, question, ruling, proposal, and review commands; duplicate, stale, malformed, mixed, conflicting, and changed-source evidence fails closed.
+- Add the resumable session lifecycle compiler, deterministic context manifests, required-surface reuse, restart recovery, closeout proposal packets, and reconciliation queue.
+- Add contextual live-table operations with visible receipts and individually disableable integration fallbacks for maps, encounters, audio, and handoff.
+- Add deterministic reviewed world-state change analysis with exact diffs, stale/conflict guards, transactional apply, and byte-for-byte rollback manifests.
+- Add an offline-safe, provider-neutral AI workbench and evaluation corpus; localhost is preferred, external transmission requires opt-in and redaction, and player-safe packs redact excluded source identifiers.
+- Preserve all prior action IDs and the four-root authority/privacy model; AI and generated preparation cannot unlock a RUN or mutate canon.
+
+## 1.4.2 - 2026-08-31
+
+- Reject the aggregate `1-Campaign/Sessions/Future Sessions` folder anywhere the active-room chooser or stored selection is validated.
+- Bind player-declaration markers to their reviewed speaker, verbatim wording, and disposition; only `accepted`, `combined`, `delegated`, and `player-named` authorize a RUN, while `deferred`, missing, or unclassified dispositions fail closed.
+- Add `select-player-declaration`, a native reviewed workflow that lists actual declaration IDs and appends an auditable standalone `vcg:selection <declaration-id>` receipt without replacing prior direction history.
+- Resolve append-only selection history from its latest marker while rejecting malformed or unknown selectors, duplicate declaration IDs, missing selection for multiple declarations, and inactive dispositions.
+- Preserve the navigation-only Markdown boundary: Markdown cannot execute declaration capture or selection workflows.
+
 ## 1.4.1 - 2026-08-31
 
 - Preserve all 56 action IDs while moving the map, 5eTools, and Kobold+ adapters from Custom Frames commands to Obsidian's core Web Viewer.

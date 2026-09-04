@@ -58,6 +58,12 @@ for (const file of [
   "src/actions.ts",
   "src/command-search.ts",
   "src/entity-navigator.ts",
+  "src/evidence-ledger.ts",
+  "src/session-lifecycle.ts",
+  "src/table-operations.ts",
+  "src/vc4-operations.ts",
+  "src/world-state.ts",
+  "src/ai-workbench.ts",
   "src/main.ts",
   "src/navigation.ts",
   "src/operating.ts",
@@ -76,7 +82,7 @@ const actionSource = readFileSync("src/actions.ts", "utf8");
 const actionIds = [...actionSource.matchAll(/^\s{4}id: "([a-z0-9-]+)",$/gm)].map((match) => match[1]);
 const duplicateActionIds = actionIds.filter((id, index) => actionIds.indexOf(id) !== index);
 if (duplicateActionIds.length > 0) errors.push(`duplicate action IDs: ${[...new Set(duplicateActionIds)].join(", ")}`);
-if (actionIds.length !== 56) errors.push(`compiled action registry must contain exactly 56 actions; got ${actionIds.length}`);
+if (actionIds.length !== 79) errors.push(`compiled action registry must contain exactly 79 actions; got ${actionIds.length}`);
 for (const file of ["src/actions.ts", "main.js", "companion/vcg_control.py"]) {
   const contents = readFileSync(file, "utf8");
   for (const retiredToken of ["tactical-ready", "--strict-ready"]) {
@@ -102,9 +108,32 @@ for (const requiredAction of [
   "set-active-session-room",
   "scaffold-active-session-room",
   "capture-player-declaration",
+  "select-player-declaration",
   "generate-session-run",
   "capture-live-event",
   "propose-local-transcription",
+  "capture-table-fact",
+  "capture-selection-evidence",
+  "capture-open-question",
+  "capture-ruling",
+  "queue-canon-proposal",
+  "review-evidence",
+  "prepare-session",
+  "run-session-preflight",
+  "start-session",
+  "pause-session",
+  "resume-active-session",
+  "end-session",
+  "generate-handoff",
+  "open-reconciliation-queue",
+  "open-table-operations",
+  "record-table-state",
+  "queue-audio",
+  "reveal-reviewed-handout",
+  "report-integration-failure",
+  "review-world-state-proposals",
+  "apply-reviewed-world-state",
+  "open-ai-workbench",
   "open-ai-context-policy",
   "open-operations-health"
 ]) {
@@ -199,12 +228,15 @@ if (
   errors.push("1.4 sources are missing native existing-folder session selection and revalidation");
 }
 if (
-  !operatingSource.includes("selectionMarkerIds") ||
-  !operatingSource.includes("Multiple player declarations require exactly one explicit standalone vcg:selection marker") ||
+  !operatingSource.includes("parsePlayerDeclarations") ||
+  !operatingSource.includes("selectionIds.at(-1)") ||
+  !operatingSource.includes("inactive disposition") ||
+  !mainSource.includes("openDeclarationSelection") ||
+  !mainSource.includes("Choose one reviewed declaration ID") ||
   !operatingSource.includes("currentStateEvidence: CurrentStateRunEvidence") ||
   !operatingSource.includes("DM selection evidence must match the bound Current State evidence snapshot")
 ) {
-  errors.push("1.4 sources are missing snapshot-complete RUN evidence or explicit multi-declaration selection");
+  errors.push("1.4.2 sources are missing snapshot-complete RUN evidence, native declaration selection, or disposition gates");
 }
 if (!actionSource.match(/id: "open-omnisearch"[\s\S]*?target: "omnisearch:show-modal"/)) {
   errors.push("open-omnisearch must remain bound to the verified fixed Omnisearch command");

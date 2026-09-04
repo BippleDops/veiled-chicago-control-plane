@@ -88,7 +88,8 @@
   position: relative;
   isolation: isolate;
   min-height: 100%;
-  overflow-x: clip;
+  max-inline-size: 100%;
+  overflow-x: auto;
   padding: clamp(1rem, 2.6vw, 2.6rem);
   color: var(--text-normal);
   background:
@@ -98,12 +99,18 @@
   container: vc-control-plane / inline-size;
 }
 
+/* Native view content must fit below its sibling Obsidian view header. */
+.view-content.vc-control-plane {
+  min-height: 0;
+}
+
 .vc-control-plane :is(button, input, select, textarea, a, summary):focus-visible,
 .vc-control-block-host :is(button, input, select, textarea, a, summary):focus-visible,
 .vc-control-settings :is(button, input, select, textarea, a, summary):focus-visible,
 .vc-control-confirm-modal :is(button, input, select, textarea, a, summary):focus-visible,
 .vc-control-workflow-modal :is(button, input, select, textarea, a, summary):focus-visible,
-.vc-control-proposal-modal :is(button, input, select, textarea, a, summary):focus-visible,
+.vc-control-proposal-modal :is(button, input, select, textarea, a, summary, pre[tabindex]):focus-visible,
+.vc-control-run-list pre[tabindex]:focus-visible,
 .vc-control-command-modal :is(button, input, select, textarea, a, summary):focus-visible,
 .vc-control-status-button:focus-visible {
   outline: 3px solid var(--vccp-focus);
@@ -736,6 +743,8 @@
   align-items: center;
   min-width: 0;
   min-height: 4.7rem;
+  /* Obsidian gives buttons a fixed height; stacked action content must grow. */
+  height: auto;
   margin: 0;
   border: 1px solid var(--vccp-border);
   border-inline-start: 3px solid var(--vccp-seam);
@@ -1183,8 +1192,18 @@
   }
 
   .vc-control-icon-button,
-  .vc-control-status-button {
+  .vc-control-status-button,
+  .vc-control-confirm-actions button,
+  .vc-control-workflow-modal :is(button, .checkbox-container, .mod-toggle),
+  .vc-control-proposal-modal :is(button, summary),
+  .vc-control-settings :is(button, .checkbox-container, .mod-toggle) {
     min-width: 44px;
+  }
+
+  .vc-control-workflow-modal :is(button, input, select, textarea, .checkbox-container, .mod-toggle),
+  .vc-control-proposal-modal :is(button, summary),
+  .vc-control-settings :is(button, input, select, textarea, .checkbox-container, .mod-toggle) {
+    min-height: 44px;
   }
 }
 
@@ -2081,6 +2100,11 @@
     box-shadow: 0 -0.6rem 1.8rem rgb(0 0 0 / 28%);
   }
 
+  /* Narrow desktop panes still have Obsidian's fixed status bar. */
+  body:not(.is-mobile) .view-content.vc-control-plane .vc-control-bottom-nav {
+    inset-block-end: max(2.75rem, env(safe-area-inset-bottom));
+  }
+
   .vc-control-bottom-nav-list {
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 0.15rem;
@@ -2115,10 +2139,10 @@
   }
 
   .vc-control-more-panel {
-    position: sticky;
+    position: absolute;
     z-index: calc(var(--layer-cover, 5) + 1);
-    inset-block: auto calc(4.6rem + env(safe-area-inset-bottom));
-    inset-inline: auto;
+    inset-block: auto calc(100% + 0.35rem);
+    inset-inline: 0;
     width: 100%;
     border: 1px solid var(--vccp-border);
     border-block-start: 3px solid var(--vccp-seam);
@@ -2185,6 +2209,12 @@
   .vc-control-recent-item,
   .vc-control-entity-result {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vc-control-action.is-compact .vc-control-action-description {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
   }
 
   .vc-control-action .vc-control-action-icon,

@@ -180,6 +180,54 @@ const BASE_CONTROL_ACTIONS = [
     kind: "workflow"
   },
   {
+    id: "capture-table-fact",
+    title: "Capture Table Fact",
+    description: "Append one sourced observation to the evidence ledger without changing canon.",
+    group: "Live operations",
+    icon: "notebook-pen",
+    kind: "workflow"
+  },
+  {
+    id: "capture-selection-evidence",
+    title: "Capture Selection Evidence",
+    description: "Capture one explicit player declaration or DM live-handoff selection for review.",
+    group: "Creation and session",
+    icon: "badge-check",
+    kind: "workflow"
+  },
+  {
+    id: "capture-open-question",
+    title: "Capture Open Question",
+    description: "Record an unresolved question as evidence instead of inventing an answer.",
+    group: "Live operations",
+    icon: "circle-help",
+    kind: "workflow"
+  },
+  {
+    id: "capture-ruling",
+    title: "Capture Ruling",
+    description: "Record a table ruling with actor, source, and review state.",
+    group: "Live operations",
+    icon: "scale",
+    kind: "workflow"
+  },
+  {
+    id: "queue-canon-proposal",
+    title: "Queue Canon Proposal",
+    description: "Queue an exact evidence-backed diff; canonical owners remain unchanged.",
+    group: "AI and governance",
+    icon: "git-pull-request-create",
+    kind: "workflow"
+  },
+  {
+    id: "review-evidence",
+    title: "Review Evidence",
+    description: "Approve, reject, conflict, stale, or supersede one immutable evidence record.",
+    group: "AI and governance",
+    icon: "list-checks",
+    kind: "workflow"
+  },
+  {
     id: "set-active-session-room",
     title: "Select Active Session Room",
     description: "Select an explicit working room without changing next_session or canon.",
@@ -224,11 +272,150 @@ const BASE_CONTROL_ACTIONS = [
     kind: "workflow"
   },
   {
+    id: "select-player-declaration",
+    title: "Select Player Declaration",
+    description: "Append a reviewed receipt selecting one actual declaration ID without changing player wording.",
+    group: "Creation and session",
+    icon: "list-checks",
+    kind: "workflow"
+  },
+  {
     id: "generate-session-run",
     title: "Generate Draft RUN",
     description: "Create conditional prep only after exactly one supported selection authority validates.",
     group: "Creation and session",
     icon: "file-lock-2",
+    kind: "workflow"
+  },
+  {
+    id: "prepare-session",
+    title: "Prepare Session",
+    description: "Bind one fresh approved selection and compile a cited conditional context manifest.",
+    group: "Creation and session",
+    icon: "package-check",
+    kind: "workflow"
+  },
+  {
+    id: "run-session-preflight",
+    title: "Run Preflight",
+    description: "Validate required session surfaces and advance only when every blocker is explicit.",
+    group: "Creation and session",
+    icon: "clipboard-check",
+    kind: "workflow"
+  },
+  {
+    id: "start-session",
+    title: "Start Session",
+    description: "Enter live play from ready state and reuse the compiled session surfaces.",
+    group: "Live operations",
+    icon: "play",
+    kind: "workflow"
+  },
+  {
+    id: "pause-session",
+    title: "Pause Session",
+    description: "Record a resumable pause without discarding the active session workspace.",
+    group: "Live operations",
+    icon: "pause",
+    kind: "workflow"
+  },
+  {
+    id: "resume-active-session",
+    title: "Resume Active Session",
+    description: "Recover and reopen the same active session after a pause or restart.",
+    group: "Live operations",
+    icon: "rotate-ccw",
+    kind: "workflow"
+  },
+  {
+    id: "end-session",
+    title: "End Session",
+    description: "Enter closeout and create a deterministic proposal packet without rewriting Current State.",
+    group: "Creation and session",
+    icon: "square",
+    kind: "workflow"
+  },
+  {
+    id: "generate-handoff",
+    title: "Generate Handoff",
+    description: "Build a bounded player-safe preview only from an issued whole-party handout.",
+    group: "Creation and session",
+    icon: "send",
+    kind: "workflow",
+    desktopOnly: true
+  },
+  {
+    id: "open-reconciliation-queue",
+    title: "Open Reconciliation Queue",
+    description: "Open the operational review queue for evidence and proposed state changes.",
+    group: "AI and governance",
+    icon: "list-todo",
+    kind: "note",
+    target: VAULT_PATHS.reviewQueueBase,
+    protocolSafe: true
+  },
+  {
+    id: "open-table-operations",
+    title: "Table Operations",
+    description: "Open phase-ranked live actions with explicit degraded and blocked states.",
+    group: "Live operations",
+    icon: "panel-top",
+    kind: "workflow"
+  },
+  {
+    id: "record-table-state",
+    title: "Record Condition, Damage, or Custody",
+    description: "Capture one explicit subject-state observation and emit one receipt.",
+    group: "Live operations",
+    icon: "heart-pulse",
+    kind: "workflow"
+  },
+  {
+    id: "queue-audio",
+    title: "Queue Audio",
+    description: "Queue one reviewed local vault audio file without autoplay or network access.",
+    group: "Live operations",
+    icon: "list-music",
+    kind: "workflow"
+  },
+  {
+    id: "reveal-reviewed-handout",
+    title: "Reveal Reviewed Handout",
+    description: "Open only an issued whole-party player handout after structural checks pass.",
+    group: "Live operations",
+    icon: "eye",
+    kind: "workflow"
+  },
+  {
+    id: "report-integration-failure",
+    title: "Report Integration Failure",
+    description: "Record an unavailable optional capability without claiming success.",
+    group: "Live operations",
+    icon: "triangle-alert",
+    kind: "workflow"
+  },
+  {
+    id: "review-world-state-proposals",
+    title: "Review World-State Proposals",
+    description: "Inspect deterministic evidence-backed diffs, conflicts, freshness, and affected paths.",
+    group: "AI and governance",
+    icon: "git-compare-arrows",
+    kind: "workflow"
+  },
+  {
+    id: "apply-reviewed-world-state",
+    title: "Apply Reviewed World-State Batch",
+    description: "Apply one approved versioned batch exactly once with a rollback manifest.",
+    group: "AI and governance",
+    icon: "shield-check",
+    kind: "workflow"
+  },
+  {
+    id: "open-ai-workbench",
+    title: "AI Workbench",
+    description: "Open the bounded, source-cited draft workbench when its explicit feature flag is enabled.",
+    group: "AI and governance",
+    icon: "brain-circuit",
     kind: "workflow"
   },
   {
@@ -614,16 +801,63 @@ const ACTION_NAVIGATION = {
   "open-dice-tray": { route: "tools", verb: "OPEN", keywords: ["roll", "tabletop"] },
   "create-managed-note": { route: "create", verb: "CREATE", keywords: ["schema", "draft", "entity"] },
   "capture-quick-inbox": { route: "create", verb: "CAPTURE", keywords: ["inbox", "intake", "idea"] },
+  "capture-table-fact": { route: "session", verb: "CAPTURE", keywords: ["observed", "fact", "evidence", "receipt"] },
+  "capture-selection-evidence": {
+    route: "session",
+    verb: "CAPTURE",
+    keywords: ["player declaration", "dm handoff", "authority", "verbatim"]
+  },
+  "capture-open-question": { route: "session", verb: "CAPTURE", keywords: ["unresolved", "unknown", "question"] },
+  "capture-ruling": { route: "session", verb: "CAPTURE", keywords: ["rules", "decision", "source"] },
+  "queue-canon-proposal": { route: "system", verb: "CREATE", keywords: ["exact diff", "evidence", "candidate"] },
+  "review-evidence": { route: "system", verb: "REVIEW", keywords: ["approve", "reject", "stale", "conflict"] },
   "set-active-session-room": { route: "session", verb: "SELECT", keywords: ["explicit", "working room"] },
   "open-active-session-control": { route: "session", verb: "OPEN", keywords: ["selected room", "control"] },
   "scaffold-active-session-room": { route: "session", verb: "CREATE", keywords: ["draft", "operating notes"] },
   "open-session-preflight": { route: "session", verb: "REVIEW", keywords: ["safety", "access", "readiness"] },
   "capture-player-declaration": { route: "session", verb: "CAPTURE", keywords: ["verbatim", "choice", "evidence"] },
+  "select-player-declaration": {
+    route: "session",
+    verb: "SELECT",
+    keywords: ["declaration id", "reviewed receipt", "direction change"]
+  },
   "generate-session-run": {
     route: "session",
     verb: "CREATE",
     keywords: ["conditional prep", "selection evidence", "declaration", "dm handoff"]
   },
+  "prepare-session": { route: "session", verb: "CREATE", keywords: ["selected", "context", "manifest", "cited"] },
+  "run-session-preflight": { route: "session", verb: "RUN", keywords: ["ready", "blocked", "workspace"] },
+  "start-session": { route: "session", verb: "START", keywords: ["live", "ready", "workspace"] },
+  "pause-session": { route: "session", verb: "STOP", keywords: ["pause", "resumable", "live"] },
+  "resume-active-session": { route: "session", verb: "START", keywords: ["restart", "recover", "resume"] },
+  "end-session": { route: "session", verb: "STOP", keywords: ["closeout", "packet", "proposal"] },
+  "generate-handoff": { route: "session", verb: "CREATE", keywords: ["player safe", "issued", "preview"] },
+  "open-reconciliation-queue": { route: "system", verb: "REVIEW", keywords: ["evidence", "proposal", "conflict"] },
+  "open-table-operations": { route: "session", verb: "OPEN", keywords: ["ranked", "phase", "live table"] },
+  "record-table-state": {
+    route: "session",
+    verb: "CAPTURE",
+    keywords: ["condition", "damage", "custody", "state"]
+  },
+  "queue-audio": { route: "session", verb: "CREATE", keywords: ["local", "audio", "queue", "no autoplay"] },
+  "reveal-reviewed-handout": { route: "session", verb: "OPEN", keywords: ["issued", "party", "player safe"] },
+  "report-integration-failure": {
+    route: "session",
+    verb: "CAPTURE",
+    keywords: ["failure", "degraded", "capability", "receipt"]
+  },
+  "review-world-state-proposals": {
+    route: "system",
+    verb: "REVIEW",
+    keywords: ["impact", "diff", "freshness", "backlinks"]
+  },
+  "apply-reviewed-world-state": {
+    route: "system",
+    verb: "RUN",
+    keywords: ["approve", "rollback", "transaction", "restore"]
+  },
+  "open-ai-workbench": { route: "system", verb: "OPEN", keywords: ["local", "citations", "insufficient evidence"] },
   "open-session-readiness": { route: "session", verb: "REVIEW", keywords: ["fail closed", "board"] },
   "capture-live-event": { route: "session", verb: "CAPTURE", keywords: ["table log", "confirmed", "contested"] },
   "open-promotion-review": { route: "session", verb: "REVIEW", keywords: ["canon", "evidence", "gate"] },
