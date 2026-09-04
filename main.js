@@ -10140,10 +10140,11 @@ ${file.stat.mtime}`);
     };
     const scriptPath = `${root}/${PLAYER_EXPORT_SCRIPT}`;
     if (!(0, import_node_fs.existsSync)(scriptPath)) throw new Error(`Player export script is missing: ${PLAYER_EXPORT_SCRIPT}`);
+    const python = process.env.PYTHON_BIN || ((0, import_node_fs.existsSync)("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
     await new Promise((resolve, reject) => {
       let child;
       child = (0, import_node_child_process.execFile)(
-        "/opt/homebrew/bin/python3",
+        python,
         [scriptPath, "--vault", root, "player-export", source.path, "--output", outputPath],
         { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: this.settings.scriptTimeoutSeconds * 1e3, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
         (error, stdout, stderr) => {

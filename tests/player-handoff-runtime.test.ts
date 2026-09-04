@@ -25,8 +25,12 @@ const hash = (value: string): string => createHash("sha256").update(value).diges
 let sourceText = "Issued handout linking to a reviewed descendant";
 let mode: ExportMode = "success";
 let exportCalls = 0;
-const fakeExecFile = (_command: string, args: string[], _options: unknown, done: (error: Error | null, stdout: string, stderr: string) => void) => {
+let homebrewPythonExists = true;
+let lastInterpreter = "";
+const fakeExecFile = (command: string, args: string[], options: { shell?: boolean | string }, done: (error: Error | null, stdout: string, stderr: string) => void) => {
   exportCalls += 1;
+  lastInterpreter = command;
+  assert.ok(options.shell === undefined || options.shell === false, "Exports must launch the interpreter without a shell");
   assert.equal(args[3], "player-export");
   assert.equal(args[4], source.path);
   const child = { pid: exportCalls };
@@ -60,7 +64,7 @@ const module = { exports: {} as { default: { prototype: RuntimeMethods } } };
 const mockRequire = (name: string): unknown => {
   if (name === "obsidian") return obsidian;
   if (name === "node:child_process") return { ...require(name), execFile: fakeExecFile };
-  if (name === "node:fs") return { ...require(name), existsSync: () => true };
+  if (name === "node:fs") return { ...require(name), existsSync: (path: string) => path !== "/opt/homebrew/bin/python3" || homebrewPythonExists };
   return require(name);
 };
 new Function("require", "module", "exports", Buffer.from(bundle.contents).toString())(mockRequire, module, module.exports);
@@ -116,5 +120,25 @@ const callsBefore = exportCalls;
 await run();
 assert.equal(exportCalls, callsBefore + 1);
 assert.equal(files.get(outputPath), "Reviewed player preview", "Old output is rebuilt before it can be accepted");
+const previousPython = process.env.PYTHON_BIN;
+try {
+  for (const scenario of [
+    { override: "/custom python/bin/python3", homebrew: true, expected: "/custom python/bin/python3" },
+    { override: "/custom python/bin/python3", homebrew: false, expected: "/custom python/bin/python3" },
+    { override: undefined, homebrew: true, expected: "/opt/homebrew/bin/python3" },
+    { override: undefined, homebrew: false, expected: "python3" },
+    { override: "", homebrew: false, expected: "python3" }
+  ]) {
+    if (scenario.override === undefined) delete process.env.PYTHON_BIN;
+    else process.env.PYTHON_BIN = scenario.override;
+    homebrewPythonExists = scenario.homebrew;
+    await run();
+    assert.equal(lastInterpreter, scenario.expected, "Player exports must honor PYTHON_BIN and fall back to an available Python interpreter");
+  }
+} finally {
+  if (previousPython === undefined) delete process.env.PYTHON_BIN;
+  else process.env.PYTHON_BIN = previousPython;
+  homebrewPythonExists = true;
+}
 assert.equal(plugin.activeChildren.size, 0);
-console.log("player-handoff-runtime-tests PASS checked reveal routing, fresh descendant validation, output hashes, and source freshness");
+console.log("player-handoff-runtime-tests PASS checked reveal routing, fresh descendant validation, output hashes, source freshness, and Python selection");

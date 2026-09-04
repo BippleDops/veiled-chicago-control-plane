@@ -4251,10 +4251,11 @@ export default class VeiledChicagoControlPlane extends Plugin {
     // Rebuild each preview so linked-source release and audience changes are revalidated.
     const scriptPath = `${root}/${PLAYER_EXPORT_SCRIPT}`;
     if (!existsSync(scriptPath)) throw new Error(`Player export script is missing: ${PLAYER_EXPORT_SCRIPT}`);
+    const python = process.env.PYTHON_BIN || (existsSync("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
     await new Promise<void>((resolve, reject) => {
       let child: ChildProcess;
       child = execFile(
-        "/opt/homebrew/bin/python3",
+        python,
         [scriptPath, "--vault", root, "player-export", source.path, "--output", outputPath],
         { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: this.settings.scriptTimeoutSeconds * 1000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
         (error, stdout, stderr) => {
