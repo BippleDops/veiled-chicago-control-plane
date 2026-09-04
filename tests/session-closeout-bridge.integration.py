@@ -1,6 +1,6 @@
 """Exercise the bridge against the companion vault's real closeout fixture.
 
-Run: python3 tests/session-closeout-bridge.integration.py --vault /path/to/vault
+Run this script with Python 3, passing --vault /path/to/vault.
 Requires the vault's automation dependencies; creates only temporary fixtures.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ def main() -> None:
     sys.path.insert(0, str(args.vault / "9-System/Automation/tests"))
     fixture_module = importlib.import_module("test_campaign_closeout")
     closeout = fixture_module.campaign_closeout
-    bridge = Path(__file__).resolve().parents[1] / "scripts/verify-session-closeout.py"
+    bridge = Path(__file__).resolve().parents[1] / "scripts" / "verify-session-closeout.py"
     results: list[dict[str, object]] = []
     for case in ("valid", "valid-no-change", "forged-empty-targets", "forged-approval", "changed-transaction", "changed-journal", "wrong-session", "wrong-room", "missing-backup", "changed-owner", "receipt-source-swap", "transaction-symlink", "source-symlink", "path-traversal", "rolled-back", "duplicate-json"):
         fixture = fixture_module.CampaignCloseoutTests()
