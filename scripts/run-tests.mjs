@@ -23,6 +23,7 @@ const testEntries = [
   "tests/player-handoff-runtime.test.ts",
   "tests/modal-focus.test.ts",
   "tests/plugin-unload.test.ts",
+  "tests/review-boundaries.test.ts",
   "tests/session-workflow-runtime.test.ts"
 ];
 

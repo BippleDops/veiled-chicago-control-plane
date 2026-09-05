@@ -312,7 +312,7 @@ class FocusElement {
 const savedGlobals = new Map(["document", "window", "navigator", "HTMLElement"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 try {
   Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: FocusElement });
-  for (const scenario of ["success", "recheck-failure", "clipboard-failure", "unfocused-copy", "move-to-close", "move-then-blur", "pointer-background", "keyboard-navigation", "window-blur", "close-pending"] as const) {
+  for (const scenario of ["success", "recheck-failure", "clipboard-failure", "unfocused-copy", "move-to-close", "move-then-blur", "pointer-background", "keyboard-navigation", "window-blur", "close-pending", "stale-pending", "stale-after-copy"] as const) {
     const document = new FocusDocument();
     const timers: Array<() => void> = [];
     let clipboardWrites = 0;
@@ -329,7 +329,8 @@ try {
     const host = {
       modalEl: new FocusElement(document, "div"), titleEl: new FocusElement(document, "h1"), contentEl,
       publicTitle: "Reviewed card", recipientContext: "Whole party · local preview", text: "Reviewed public text",
-      recheckText: () => recheck, closed: false,
+      recheckText: () => recheck, closed: false, stale: false,
+      invalidate() { module.exports.PlayerPreviewModal!.prototype.invalidate!.call(this); },
       close() { this.closed = true; this.modalEl.isConnected = false; }
     };
     module.exports.PlayerPreviewModal!.prototype.onOpen!.call(host);
@@ -347,19 +348,24 @@ try {
     if (scenario === "keyboard-navigation") document.emit("keydown");
     if (scenario === "window-blur") document.emit("window:blur");
     if (scenario === "close-pending") { host.close(); close.focus(); }
+    if (scenario === "stale-pending") host.invalidate();
     if (scenario === "recheck-failure") rejectRecheck(new Error("PRIVATE source path changed"));
     else resolveRecheck("Reviewed public text");
     await pending;
     assert.equal([...document.listeners.values()].reduce((count, values) => count + values.size, 0), 0, "Each completed or closed operation removes its document listeners");
-    if (["success", "recheck-failure", "clipboard-failure"].includes(scenario)) {
+    if (scenario === "stale-after-copy") { host.invalidate(); close.focus(); await copy.click(); }
+    if (scenario === "success") {
       assert.equal(document.activeElement, copy, `${scenario}: restore focus lost solely by disabling Copy`);
     } else {
       assert.notEqual(document.activeElement, copy, `${scenario}: do not steal later user focus or focus a closed modal`);
     }
-    if (!host.closed) assert.equal(copy.disabled, false);
-    assert.equal(clipboardWrites, ["recheck-failure", "clipboard-failure", "close-pending"].includes(scenario) ? 0 : 1);
+    if (!host.closed) assert.equal(copy.disabled, host.stale);
+    assert.equal(clipboardWrites, ["recheck-failure", "clipboard-failure", "close-pending", "stale-pending"].includes(scenario) ? 0 : 1);
     assert.doesNotMatch(status.textContent, /PRIVATE/);
-    if (["recheck-failure", "clipboard-failure"].includes(scenario)) assert.match(status.textContent, /Copy blocked/);
+    if (host.stale) {
+      assert.match(status.textContent, /Preview is stale.*Copy blocked/);
+      assert.equal(contentEl.all().find((element) => element.tagName === "pre")?.textContent, "This preview is no longer current.");
+    }
     else if (!host.closed) assert.match(status.textContent, /Reviewed player text copied/);
   }
 

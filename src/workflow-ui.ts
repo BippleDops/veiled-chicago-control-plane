@@ -42,6 +42,11 @@ export type WorkflowField =
 
 export type WorkflowValues = Record<string, string | boolean>;
 
+export interface WorkflowSecondaryAction {
+  readonly label: string;
+  readonly onSubmit: () => Promise<void> | void;
+}
+
 export interface WorkflowDraftHooks {
   readonly description: () => string;
   readonly recovery?: { readonly values: WorkflowValues; readonly blockedReason: string | null };
@@ -53,6 +58,10 @@ export interface WorkflowDraftHooks {
 export class PlayerPreviewModal extends Modal {
   private readonly opener: HTMLElement | null;
   private closed = false;
+  private stale = false;
+  private bodyEl: HTMLElement | null = null;
+  private statusEl: HTMLElement | null = null;
+  private copyButton: HTMLButtonElement | null = null;
 
   constructor(
     app: App,
@@ -81,14 +90,17 @@ export class PlayerPreviewModal extends Modal {
       attr: { tabindex: "0", "aria-label": "Reviewed player text" }
     });
     const status = this.contentEl.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
+    this.bodyEl = body;
+    this.statusEl = status;
     const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
     const close = actions.createEl("button", { text: "Close preview" });
     close.type = "button";
     close.addEventListener("click", () => this.close());
     const copy = actions.createEl("button", { text: "Recheck and copy player text" });
+    this.copyButton = copy;
     copy.type = "button";
     copy.addEventListener("click", async () => {
-      if (copy.disabled) return;
+      if (copy.disabled || this.closed || this.stale) return;
       const ownerDocument = copy.ownerDocument;
       const hadCopyFocus = ownerDocument.activeElement === copy;
       let focusMoved = false;
@@ -103,26 +115,35 @@ export class PlayerPreviewModal extends Modal {
       status.setText("Checking current release status…");
       try {
         const text = await this.recheckText();
-        if (this.closed) return;
+        if (this.closed || this.stale) return;
         await navigator.clipboard.writeText(text);
-        if (this.closed) return;
+        if (this.closed || this.stale) return;
         status.setText("Reviewed player text copied. Nothing was sent.");
       } catch {
-        if (!this.closed) status.setText("Copy blocked. Close this preview and check the operator workflow before generating a fresh preview.");
+        if (!this.closed) this.invalidate();
       } finally {
         ownerDocument.removeEventListener("focusin", preserveNewFocus, true);
         ownerDocument.removeEventListener("pointerdown", preserveNewFocus, true);
         ownerDocument.removeEventListener("keydown", preserveNewFocus, true);
         ownerDocument.defaultView?.removeEventListener("blur", preserveNewFocus);
         if (!this.closed) {
-          copy.disabled = false;
-          if (hadCopyFocus && !focusMoved && ownerDocument.activeElement === ownerDocument.body && this.modalEl.isConnected) {
+          copy.disabled = this.stale;
+          if (!this.stale && hadCopyFocus && !focusMoved && ownerDocument.activeElement === ownerDocument.body && this.modalEl.isConnected) {
             copy.focus({ preventScroll: true });
           }
         }
       }
     });
     window.setTimeout(() => { if (!this.closed) body.focus(); }, 0);
+  }
+
+  invalidate(): void {
+    if (this.closed) return;
+    this.stale = true;
+    this.bodyEl?.setText("This preview is no longer current.");
+    this.bodyEl?.setAttr("aria-label", "Stale player preview");
+    this.statusEl?.setText("Preview is stale. Copy blocked. Close it and generate a fresh preview from the operator workflow.");
+    if (this.copyButton) this.copyButton.disabled = true;
   }
 
   onClose(): void {
@@ -176,7 +197,8 @@ export class WorkflowFormModal extends Modal {
     private readonly onDismiss: () => void = () => undefined,
     focusOpener?: HTMLElement | null,
     private readonly draft?: WorkflowDraftHooks,
-    private readonly errorNoticeMessage?: string
+    private readonly errorNoticeMessage?: string,
+    private readonly secondaryAction?: WorkflowSecondaryAction
   ) {
     super(app);
     registerModalFocusTrap(this);
@@ -302,6 +324,11 @@ export class WorkflowFormModal extends Modal {
     const cancel = actions.createEl("button", { text: this.draft ? "Close and keep draft" : "Cancel" });
     cancel.type = "button";
     cancel.addEventListener("click", () => this.close());
+    if (this.secondaryAction) {
+      const secondary = actions.createEl("button", { text: this.secondaryAction.label });
+      secondary.type = "button";
+      secondary.addEventListener("click", () => void this.submit(true));
+    }
     this.submitButton = actions.createEl("button", { cls: "mod-cta", text: this.submitLabel });
     this.submitButton.type = "button";
     this.submitButton.addEventListener("click", () => void this.submit());
@@ -326,9 +353,10 @@ export class WorkflowFormModal extends Modal {
     restoreDurableFocus(opener, focusKey, this.modalEl);
   }
 
-  private async submit(): Promise<void> {
+  private async submit(secondary = false): Promise<void> {
     if (this.closed || this.submitting || this.recoveryPending) return;
-    const missing = this.fields.filter((field) => this.isMissing(field));
+    if (secondary && !this.secondaryAction) return;
+    const missing = secondary ? [] : this.fields.filter((field) => this.isMissing(field));
     if (missing.length > 0) {
       const message = `Required: ${missing.map((field) => field.label).join(", ")}.`;
       for (const field of missing) this.markInvalid(field.id);
@@ -341,7 +369,8 @@ export class WorkflowFormModal extends Modal {
     if (this.submitButton) this.submitButton.disabled = true;
     this.refreshDraftState();
     try {
-      await this.onSubmit({ ...this.values });
+      if (secondary) await this.secondaryAction!.onSubmit();
+      else await this.onSubmit({ ...this.values });
       if (this.closed) return;
       this.close();
     } catch (error) {

@@ -157,7 +157,8 @@ import {
   WorkflowFormModal,
   type WorkflowField,
   type WorkflowValues,
-  type WorkflowDraftHooks
+  type WorkflowDraftHooks,
+  type WorkflowSecondaryAction
 } from "./workflow-ui";
 import { sessionControlRoomPath, VAULT_PATHS } from "./paths";
 import {
@@ -1842,6 +1843,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   private readonly pendingWorkflowModals = new Set<WorkflowFormModal>();
   private readonly pendingProposalModals = new Set<ProposalReviewModal>();
   private readonly pendingPlayerPreviewModals = new Set<PlayerPreviewModal>();
+  private playerPreviewRevision = 0;
   private readonly pendingCommandSearchModals = new Set<ControlActionSearchModal>();
   private readonly pendingSessionRoomModals = new Set<SessionRoomSuggestModal>();
   private modalChainOpener: HTMLElement | null = null;
@@ -1915,20 +1917,24 @@ export default class VeiledChicagoControlPlane extends Plugin {
     this.registerEvent(this.app.workspace.on("layout-change", () => this.scheduleRefresh()));
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
+        this.invalidatePlayerPreviews(file.path);
         if (file.path === CURRENT_STATE_PATH || file.path === CURRENT_LEADS_PATH) this.scheduleRefresh();
         if (deriveEntityType(file.path)) this.invalidateEntityIndex();
       })
     );
+    this.registerEvent(this.app.vault.on("modify", (file) => this.invalidatePlayerPreviews(file.path, file instanceof TFolder)));
     this.app.workspace.onLayoutReady(() => {
       if (this.unloading) return;
       this.registerEvent(
         this.app.vault.on("create", (file) => {
+          this.invalidatePlayerPreviews(file.path, file instanceof TFolder);
           if (this.isEntityScopePath(file.path)) this.invalidateEntityIndex();
           if (file.parent?.path === VAULT_PATHS.sessionsRoot) this.scheduleRefresh();
         })
       );
       this.registerEvent(
         this.app.vault.on("delete", (file) => {
+          this.invalidatePlayerPreviews(file.path, file instanceof TFolder);
           if (this.isEntityScopePath(file.path)) this.invalidateEntityIndex();
           if (file.path === this.settings.activeSessionRoom || file.parent?.path === VAULT_PATHS.sessionsRoot) {
             this.scheduleRefresh();
@@ -1937,6 +1943,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
       );
       this.registerEvent(
         this.app.vault.on("rename", (file, oldPath) => {
+          this.invalidatePlayerPreviews(oldPath, file instanceof TFolder);
+          this.invalidatePlayerPreviews(file.path, file instanceof TFolder);
           if (this.isEntityScopePath(file.path) || this.isEntityScopePath(oldPath)) this.invalidateEntityIndex();
           if (
             oldPath === this.settings.activeSessionRoom ||
@@ -3178,13 +3186,23 @@ export default class VeiledChicagoControlPlane extends Plugin {
     );
   }
 
-  private async openEvidenceReview(): Promise<void> {
+  private async openEvidenceReview(scope: "active" | "all" = "active"): Promise<void> {
+    const active = this.activeSession();
+    const scopeLabel = scope === "all" ? "All sessions and concerns" : active?.displayName;
+    if (!scopeLabel) {
+      this.openWorkflowModal("Review evidence · No active session", "Select an active session room to review its evidence, or deliberately browse all sessions and concerns.", [], "Browse all sessions", () => this.openEvidenceReview("all"));
+      return;
+    }
     const evidenceJsonl = await this.readOptionalLedger(VAULT_PATHS.evidenceLedger);
     if (!evidenceJsonl) throw new Error(`No evidence exists yet at ${VAULT_PATHS.evidenceLedger}.`);
     const evidenceRecords = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] }).filter(
-      (record): record is EvidenceRecord => record.recordKind === "evidence"
+      (record): record is EvidenceRecord => record.recordKind === "evidence" && (scope === "all" || record.sessionOrConcern === scopeLabel)
     );
-    if (evidenceRecords.length === 0) throw new Error("No valid evidence records are available for review.");
+    if (evidenceRecords.length === 0) {
+      if (scope === "all") throw new Error("No valid evidence records are available for review.");
+      this.openWorkflowModal(`Review evidence · ${scopeLabel}`, "No evidence is recorded for this exact session. Older, future and unrelated evidence remains available in the all-sessions view.", [], "Browse all sessions", () => this.openEvidenceReview("all"));
+      return;
+    }
     const reviewsJsonl = await this.readOptionalLedger(VAULT_PATHS.reviewLedger);
     const reviews = reviewsJsonl
       ? parseLedgerJsonl(reviewsJsonl, { allowedRecordKinds: ["review", "conflict"] }).filter(
@@ -3195,11 +3213,11 @@ export default class VeiledChicagoControlPlane extends Plugin {
       evidenceRecords.map((record) => {
         const latest = [...reviews].reverse().find((review) => review.evidenceId === record.id);
         const status = latest?.reviewStatus ?? "pending";
-        return [record.id, `${record.id} · ${record.authorityMode} · ${status} · ${record.payloadVerbatim.slice(0, 72)}`];
+        return [record.id, `${record.sessionOrConcern} · ${record.id} · ${record.authorityMode} · ${status} · ${record.payloadVerbatim.slice(0, 72)}`];
       })
     );
     this.openWorkflowModal(
-      "Review evidence",
+      `Review evidence · ${scopeLabel}`,
       "The selected evidence, source bytes, and prior review set are re-read before the review proposal is executed. Approvals never mutate canon.",
       [
         { id: "evidenceId", label: "Evidence record", type: "select", required: true, value: evidenceRecords[0]?.id, options },
@@ -3211,6 +3229,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       ],
       "Review evidence",
       async (values) => {
+        if (scope === "active" && this.activeSession()?.roomPath !== active?.roomPath) throw new Error("Active session changed. Reopen evidence review for the intended session.");
         const evidenceId = stringValue(values, "evidenceId");
         const status = stringValue(values, "status");
         if (!isFinalReviewStatus(status)) throw new Error("Review status is invalid.");
@@ -3221,6 +3240,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
           (record): record is EvidenceRecord => record.recordKind === "evidence" && record.id === evidenceId
         );
         if (!target) throw new Error(`Evidence ${evidenceId} is missing or conflicted; review is blocked.`);
+        if (scope === "active" && target.sessionOrConcern !== scopeLabel) throw new Error("Evidence is outside this session's review scope.");
         const currentSourceHash = await this.currentEvidenceSourceHash(target);
         const preview = buildEvidenceReviewPreviewFromJsonl({
           evidenceId,
@@ -3251,8 +3271,14 @@ export default class VeiledChicagoControlPlane extends Plugin {
         if (target.source.path) evidenceSources.push({ path: target.source.path, contentHash: currentSourceHash });
         const proposal = { ...plan.proposal, evidenceSources, summary: `${plan.proposal.summary} ${evidenceContextSummary(target)}` };
         validateProposal(proposal);
-        this.reviewProposal(proposal);
-      }
+        this.reviewProposal(proposal, async () => {
+          if (scope === "active" && this.activeSession()?.roomPath !== active?.roomPath) throw new Error("Active session changed. Reopen evidence review for the intended session.");
+        });
+      },
+      undefined, undefined, undefined,
+      scope === "active"
+        ? { label: "Browse all sessions", onSubmit: () => this.openEvidenceReview("all") }
+        : active ? { label: `Review ${active.displayName}`, onSubmit: () => this.openEvidenceReview("active") } : undefined
     );
   }
 
@@ -4455,6 +4481,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         const sourcePath = stringValue(values, "source");
         const source = this.eligiblePlayerHandouts().find((file) => file.path === sourcePath);
         if (!source) throw new Error("The selected handout no longer passes the player-safe publication contract.");
+        const revision = this.playerPreviewRevision;
         const receipt = await this.runPlayerExport(source);
         await this.executeOperationalReceipt({
           operation: mode === "reveal" ? "handoff.reveal" : "handoff.generate",
@@ -4463,7 +4490,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
           resultHash: receipt.rendered_sha256,
           actor: "DM"
         });
-        await this.openPlayerPreview(source, receipt);
+        await this.openPlayerPreview(source, receipt, revision);
       },
       undefined,
       undefined,
@@ -4481,9 +4508,10 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return rendered.slice(header[0].length).trim();
   }
 
-  private async openPlayerPreview(source: TFile, receipt: PlayerExportReceipt): Promise<void> {
+  private async openPlayerPreview(source: TFile, receipt: PlayerExportReceipt, revision = this.playerPreviewRevision): Promise<void> {
     const text = await this.readPlayerPreview(receipt);
     if (this.unloading) return;
+    if (revision !== this.playerPreviewRevision) throw new Error("Player preview changed while opening. Generate a fresh preview.");
     const modal = new PlayerPreviewModal(this.app, receipt.public_title, receipt.recipient_context, text, async () => {
       try {
         const fresh = await this.runPlayerExport(source);
@@ -4496,6 +4524,14 @@ export default class VeiledChicagoControlPlane extends Plugin {
     }, () => this.pendingPlayerPreviewModals.delete(modal));
     this.pendingPlayerPreviewModals.add(modal);
     modal.open();
+  }
+
+  private invalidatePlayerPreviews(path: string, isFolder = false): void {
+    // The exporter indexes visible Markdown. Its own hidden outputs and JSONL
+    // operational receipts cannot change that graph or invalidate their recheck.
+    if (this.unloading || (!isFolder && !path.toLowerCase().endsWith(".md")) || path.split("/").some((part) => part.startsWith("."))) return;
+    this.playerPreviewRevision += 1;
+    for (const modal of this.pendingPlayerPreviewModals) modal.invalidate();
   }
 
   private async runPlayerExport(source: TFile): Promise<PlayerExportReceipt> {
@@ -4755,10 +4791,17 @@ export default class VeiledChicagoControlPlane extends Plugin {
     onSubmit: (values: WorkflowValues) => Promise<void> | void,
     draft?: WorkflowDraftHooks,
     onDismiss?: () => void,
-    errorNoticeMessage?: string
+    errorNoticeMessage?: string,
+    secondaryAction?: WorkflowSecondaryAction
   ): void {
     if (this.unloading) return;
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const runInModalChain = async (action: () => Promise<void> | void): Promise<void> => {
+      if (this.unloading) return;
+      const priorOpener = this.modalChainOpener;
+      this.modalChainOpener = focusOpener;
+      try { await action(); } finally { this.modalChainOpener = priorOpener; }
+    };
     let modal: WorkflowFormModal;
     modal = new WorkflowFormModal(
       this.app,
@@ -4766,20 +4809,12 @@ export default class VeiledChicagoControlPlane extends Plugin {
       `${description} Target: ${this.executionTarget()}`,
       fields,
       submitLabel,
-      async (values) => {
-        if (this.unloading) return;
-        const priorOpener = this.modalChainOpener;
-        this.modalChainOpener = focusOpener;
-        try {
-          await onSubmit(values);
-        } finally {
-          this.modalChainOpener = priorOpener;
-        }
-      },
+      (values) => runInModalChain(() => onSubmit(values)),
       () => { this.pendingWorkflowModals.delete(modal); onDismiss?.(); },
       focusOpener,
       draft,
-      errorNoticeMessage
+      errorNoticeMessage,
+      secondaryAction ? { label: secondaryAction.label, onSubmit: () => runInModalChain(secondaryAction.onSubmit) } : undefined
     );
     this.pendingWorkflowModals.add(modal);
     modal.open();
