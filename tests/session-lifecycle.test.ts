@@ -9,6 +9,7 @@ import {
   LEGAL_SESSION_TRANSITIONS,
   LIFECYCLE_GENESIS_HASH,
   latencyPercentile,
+  latestPauseCheckpoint,
   parseLifecycleJsonl,
   p50,
   p95,
@@ -154,6 +155,41 @@ const repeatedSelected = transitionSession(selected.state.events, transitionRequ
 assert.equal(repeatedSelected.status, "unchanged");
 assert.equal(repeatedSelected.state.events.length, 1);
 assert.equal(repeatedSelected.state.headHash, selected.state.headHash);
+
+const checkpointPath = "1-Campaign/Sessions/Session 9/Session 9 Table Log.md";
+const checkpoint = { roomPath: "1-Campaign/Sessions/Session 9", sourcePath: checkpointPath, sourceHash: HASH_C, situation: "  Exact situation\n\tstill unresolved  ", openQuestions: "Which door? No choice yet." };
+const pauseRequest = { ...transitionRequest("session-9", "paused", 10), sourceHashes: { [checkpointPath]: HASH_C }, checkpoint };
+const checkpointPause = transitionSession(eventsAt("live"), pauseRequest);
+assert.equal(checkpointPause.status, "applied");
+if (checkpointPause.status !== "applied") throw new Error("Checkpoint fixture failed");
+const restartCheckpoint = recoverLifecycleFromJsonl(serializeLifecycleEvents(checkpointPause.state.events), "session-9");
+assert.equal(restartCheckpoint.ok, true);
+if (!restartCheckpoint.ok) throw new Error("Checkpoint restart failed");
+assert.equal(restartCheckpoint.restart?.phase, "paused");
+assert.deepEqual(latestPauseCheckpoint(restartCheckpoint.state.events, "session-9")?.checkpoint, checkpoint);
+assert.equal(latestPauseCheckpoint(restartCheckpoint.state.events, "session-10"), null);
+assert.equal(recoverLifecycleFromJsonl(serializeLifecycleEvents(checkpointPause.state.events), "session-10").ok, false);
+assert.equal(transitionSession(checkpointPause.state.events, pauseRequest).status, "unchanged");
+const resumeCheckpoint = transitionSession(restartCheckpoint.state.events, transitionRequest("session-9", "live", 11));
+assert.equal(resumeCheckpoint.status, "applied");
+if (resumeCheckpoint.status !== "applied") throw new Error("Checkpoint resume failed");
+assert.equal(transitionSession(resumeCheckpoint.state.events, transitionRequest("session-9", "live", 12)).status, "unchanged");
+assert.equal(resumeCheckpoint.event.checkpoint, undefined, "Resume does not create a second checkpoint or resolve its questions");
+assert.deepEqual(latestPauseCheckpoint(resumeCheckpoint.state.events, "session-9")?.checkpoint, checkpoint);
+assert.equal(parseLifecycleJsonl(serializeLifecycleEvents(checkpointPause.state.events).replace("Which door?", "Already resolved.")).ok, false, "Tampered checkpoint invalidates the content hash");
+for (const bad of [
+  { ...checkpoint, sourceHash: HASH_A },
+  { ...checkpoint, sourcePath: "1-Campaign/Sessions/Session 10/Session 10 Table Log.md" },
+  { ...checkpoint, sourcePath: `${checkpoint.roomPath}/../other.md` },
+  { ...checkpoint, situation: "x".repeat(4097) },
+  { ...checkpoint, situation: "", openQuestions: "" },
+  { ...checkpoint, fictionalTime: "tomorrow" }
+]) assert.equal(transitionSession(eventsAt("live"), { ...pauseRequest, checkpoint: bad }).status, "blocked");
+assert.equal(transitionSession(eventsAt("ready"), { ...pauseRequest, to: "live" }).status, "blocked");
+const laterPause = transitionSession(resumeCheckpoint.state.events, { ...pauseRequest, checkpoint: undefined });
+assert.equal(laterPause.status, "applied");
+if (laterPause.status !== "applied") throw new Error("Later pause failed");
+assert.equal(latestPauseCheckpoint(laterPause.state.events, "session-9")?.checkpoint, undefined, "A later pause without context cannot resurrect an older scene");
 
 const dmHandoff = transitionSession(
   [],

@@ -9,7 +9,10 @@ const require = createRequire(resolve("package.json"));
 const esbuild = require("esbuild") as typeof import("esbuild");
 const output = await esbuild.build({ stdin: { contents: 'export {default as Plugin} from "./src/main"; export {ProposalReviewModal, WorkflowFormModal} from "./src/workflow-ui";', resolveDir: process.cwd(), sourcefile: "workflow-test.ts" }, bundle: true, write: false, platform: "node", format: "cjs", external: ["obsidian"] });
 class FileView { file?: { path: string }; }
-const obsidian = new Proxy({ FileView }, { get: (target, key) => Reflect.get(target, key) ?? class {} });
+class TFile { stat = { mtime: 1, size: 0 }; constructor(readonly path: string) {} }
+class TFolder { constructor(readonly path: string) {} }
+class FileSystemAdapter { getBasePath() { return "/synthetic-checkpoint-vault"; } }
+const obsidian = new Proxy({ FileView, TFile, TFolder, FileSystemAdapter }, { get: (target, key) => Reflect.get(target, key) ?? class {} });
 const module = { exports: {} as Record<string, { prototype: Record<string, (...args: any[]) => any> }> };
 new Function("require", "module", "exports", output.outputFiles[0]!.text)((name: string) => name === "obsidian" ? obsidian : require(name), module, module.exports);
 const methods = module.exports.Plugin!.prototype;
@@ -91,4 +94,169 @@ const manySources = Array.from({ length: 64 }, (_, i) => ({ path: `1-Campaign/DM
 validateProposal({ ...proposal, evidenceSources: manySources });
 assert.throws(() => validateProposal({ ...proposal, evidenceSources: [...manySources, { path: "1-Campaign/DM/source-extra.md", contentHash: "a".repeat(64) }] }), /at most 64/);
 assert.throws(() => validateProposal({ ...proposal, evidenceSources: [{ path: "../outside.md", contentHash: "a".repeat(64) }] }), /parent-directory/);
-console.log("session-workflow-runtime-tests PASS seven preserved/reused surfaces, verified terminal preview, active/source drift rejection, stale-error focus, bounded readsets");
+
+const fixtureFiles = new Map<string, { file: TFile; text: string }>();
+const writeFixture = (path: string, text: string): TFile => {
+  const file = fixtureFiles.get(path)?.file ?? new TFile(path);
+  file.stat = { mtime: file.stat.mtime + 1, size: Buffer.byteLength(text) };
+  fixtureFiles.set(path, { file, text });
+  return file;
+};
+const tableLog = `${active.roomPath}/${active.displayName} Table Log.md`;
+const liveBytes = serializeLifecycleEvents(events.slice(0, 4));
+writeFixture(VAULT_PATHS.lifecycleLedger, liveBytes);
+writeFixture(VAULT_PATHS.evidenceLedger, "");
+writeFixture(tableLog, "Explicit synthetic table log; no outcome selected.\n");
+const writes: string[] = [];
+let activeRoom = active;
+let checkpointForm: { heading: string; description: string; fields: any[]; submit: (values: any) => Promise<void> };
+let openedSurfaces = 0;
+function checkpointRuntime(): any {
+  return Object.assign(Object.create(methods), {
+    settings: { proposalReplayIds: [] }, unloading: false, transactionInProgress: false,
+    requireActiveSession: () => activeRoom,
+    app: {
+      vault: {
+        adapter: new FileSystemAdapter(),
+        getAbstractFileByPath: (path: string) => fixtureFiles.get(path)?.file ?? (path.includes(".") ? null : new TFolder(path)),
+        read: async (file: TFile) => fixtureFiles.get(file.path)!.text,
+        process: async (file: TFile, transform: (text: string) => string) => { writes.push(file.path); writeFixture(file.path, transform(fixtureFiles.get(file.path)!.text)); },
+        create: async (path: string, text: string) => { writes.push(path); return writeFixture(path, text); },
+        createFolder: async () => {}
+      },
+      fileManager: { trashFile: async (file: TFile) => { fixtureFiles.delete(file.path); } }
+    },
+    fileAt: (path: string) => fixtureFiles.get(path)?.file ?? null,
+    readOptionalLedger: async (path: string) => fixtureFiles.get(path)?.text ?? null,
+    selectionAuthorization: async () => ({ sourceHashes: {}, evidence: { source: {} } }),
+    openWorkflowModal: (heading: string, description: string, fields: any[], _label: string, onSubmit: (values: any) => Promise<void>) => { checkpointForm = { heading, description, fields, submit: onSubmit }; },
+    recordTransaction: async () => {}, refreshViews: async () => {}, announceToViews: () => {},
+    openRequiredSessionSurfaces: async () => { openedSurfaces += 1; }
+  });
+}
+let checkpointPlugin = checkpointRuntime();
+await checkpointPlugin.openPauseSession();
+assert.equal(writes.length, 0, "Opening Pause does not save or transition anything");
+const checkpointInput = { situation: "  Waiting by the door\nchoice unresolved  ", openQuestions: "Who opens it?\nNo answer yet." };
+activeRoom = { roomPath: "1-Campaign/Sessions/Session 11", displayName: "Session 11" };
+await assert.rejects(checkpointForm!.submit(checkpointInput), /Active session or vault changed/);
+assert.equal(writes.length, 0);
+activeRoom = active;
+writeFixture(tableLog, "Source edited after Pause form opened.\n");
+await assert.rejects(checkpointForm!.submit(checkpointInput), /Evidence source changed/);
+assert.equal(writes.length, 0);
+await checkpointPlugin.openPauseSession();
+await checkpointForm!.submit(checkpointInput);
+assert.deepEqual(writes, [VAULT_PATHS.lifecycleLedger, VAULT_PATHS.receiptLedger]);
+const pausedBytes = fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text;
+const paused = parseLifecycleJsonl(pausedBytes);
+assert.ok(paused.ok);
+if (!paused.ok) throw new Error("Missing paused fixture");
+assert.equal(paused.state.activeSession?.phase, "paused");
+assert.equal(paused.state.events.at(-1)?.checkpoint?.situation, checkpointInput.situation);
+assert.equal(paused.state.events.at(-1)?.checkpoint?.openQuestions, checkpointInput.openQuestions);
+await checkpointPlugin.openPauseSession();
+assert.equal(fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text, pausedBytes, "Repeated Pause preserves the original checkpoint exactly");
+checkpointPlugin = checkpointRuntime();
+await checkpointPlugin.resumeActiveSession();
+assert.equal(writes.length, 2, "Restart and Resume preview do not execute a transition");
+assert.equal(checkpointForm!.fields.find((field) => field.id === "situation").value, checkpointInput.situation);
+assert.ok(checkpointForm!.fields.every((field) => field.readOnly), "Saved context and current source are read-only review text");
+writeFixture(tableLog, "Fresh source with a later local edit; pending choice remains unresolved.\n");
+await assert.rejects(checkpointForm!.submit({}), /Evidence source changed/);
+assert.equal(writes.length, 2);
+await checkpointPlugin.resumeActiveSession();
+assert.match(checkpointForm!.description, /checkpoint is stale/);
+assert.equal(checkpointForm!.fields.find((field) => field.id === "source").value, fixtureFiles.get(tableLog)!.text, "Stale context provides the current source for explicit fresh review");
+await checkpointForm!.submit({ situation: "Pretend it resolved" });
+assert.equal(writes.length, 4);
+assert.equal(openedSurfaces, 1);
+const resumedBytes = fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text;
+assert.ok(resumedBytes.includes("Who opens it?"));
+assert.ok(!resumedBytes.includes("Pretend it resolved"), "Read-only UI values cannot replace the saved checkpoint");
+checkpointPlugin = checkpointRuntime();
+await checkpointPlugin.resumeActiveSession();
+await checkpointForm!.submit({});
+assert.equal(writes.length, 4, "Repeated Resume reopens the same live session without another event");
+assert.equal(openedSurfaces, 2);
+await checkpointPlugin.openPauseSession();
+const stalePauseSubmit = checkpointForm!.submit;
+await checkpointPlugin.openPauseSession();
+await checkpointForm!.submit({ situation: "", openQuestions: "" });
+await assert.rejects(stalePauseSubmit(checkpointInput), /Lifecycle changed/);
+const lastPause = parseLifecycleJsonl(fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text);
+assert.ok(lastPause.ok && lastPause.state.events.at(-1)?.checkpoint === undefined, "Optional blank checkpoint does not copy the preceding scene");
+assert.ok(writes.every((path) => path === VAULT_PATHS.lifecycleLedger || path === VAULT_PATHS.receiptLedger), "No fictional-time or canonical file is a write target");
+const beforeRaces = fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text;
+checkpointPlugin = checkpointRuntime();
+await checkpointPlugin.resumeActiveSession();
+checkpointPlugin.executeCandidateProposal = async (...args: any[]) => {
+  const parsed = parseLifecycleJsonl(fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text);
+  if (!parsed.ok) throw new Error("Invalid race fixture");
+  const external = transitionSession(parsed.state.events, { sessionId: "session-10", to: "live", actor: "Other fixture operator", timestamp: new Date().toISOString() });
+  if (external.status !== "applied") throw new Error("Could not build external race");
+  writeFixture(VAULT_PATHS.lifecycleLedger, serializeLifecycleEvents(external.state.events));
+  return methods.executeCandidateProposal!.call(checkpointPlugin, ...args);
+};
+const writesBeforeRace = writes.length;
+await assert.rejects(checkpointForm!.submit({}), /Target changed after workflow review/);
+assert.equal(writes.length, writesBeforeRace, "A ledger change between planning and baseline capture cannot accept an obsolete append");
+assert.notEqual(fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text, beforeRaces, "The concurrent operator's change survives");
+writeFixture(VAULT_PATHS.lifecycleLedger, beforeRaces);
+checkpointPlugin = checkpointRuntime();
+await checkpointPlugin.resumeActiveSession();
+checkpointPlugin.ensureParentFolders = async () => { activeRoom = { roomPath: "1-Campaign/Sessions/Session 11", displayName: "Session 11" }; };
+await assert.rejects(checkpointForm!.submit({}), /Active session or vault changed/);
+assert.equal(writes.length, writesBeforeRace, "An active-room change during asynchronous folder preparation blocks before the first write");
+activeRoom = active;
+checkpointPlugin = checkpointRuntime();
+await checkpointPlugin.resumeActiveSession();
+const receiptsBeforeFailure = fixtureFiles.get(VAULT_PATHS.receiptLedger)!.text;
+const processFixture = checkpointPlugin.app.vault.process;
+let failReceipt = true;
+checkpointPlugin.app.vault.process = async (file: TFile, transform: (text: string) => string) => {
+  if (file.path === VAULT_PATHS.receiptLedger && failReceipt) { failReceipt = false; throw new Error("Synthetic receipt interruption"); }
+  return processFixture(file, transform);
+};
+await assert.rejects(checkpointForm!.submit({}), /Synthetic receipt interruption.*Rollback completed/);
+assert.equal(fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text, beforeRaces);
+assert.equal(fixtureFiles.get(VAULT_PATHS.receiptLedger)!.text, receiptsBeforeFailure);
+await checkpointForm!.submit({});
+const retryState = parseLifecycleJsonl(fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text);
+assert.ok(retryState.ok && retryState.state.events.length === (lastPause.ok ? lastPause.state.events.length : 0) + 1, "Retry after compensated partial failure appends exactly one transition");
+activeRoom = { roomPath: "1-Campaign/Sessions/Session 11", displayName: "Session 11" };
+await assert.rejects(checkpointRuntime().resumeActiveSession(), /No lifecycle record/);
+// A source can change while asynchronous folder preparation yields, including
+// after the first append. Abort and compensate only our writes in either case.
+for (const action of ["pause", "resume"] as const) {
+  for (const changeBeforeOperation of [1, 2]) {
+    fixtureFiles.clear();
+    writes.length = 0;
+    activeRoom = active;
+    writeFixture(VAULT_PATHS.lifecycleLedger, liveBytes);
+    writeFixture(VAULT_PATHS.evidenceLedger, "");
+    writeFixture(tableLog, "Exact source reviewed before asynchronous folder preparation.\n");
+    checkpointPlugin = checkpointRuntime();
+    if (action === "resume") {
+      await checkpointPlugin.openPauseSession();
+      await checkpointForm!.submit(checkpointInput);
+      writes.length = 0;
+      checkpointPlugin = checkpointRuntime();
+    }
+    const lifecycleBeforeSourceRace = fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text;
+    const receiptsBeforeSourceRace = fixtureFiles.get(VAULT_PATHS.receiptLedger)?.text ?? null;
+    if (action === "pause") await checkpointPlugin.openPauseSession();
+    else await checkpointPlugin.resumeActiveSession();
+    let preparedOperations = 0;
+    const concurrentSource = `Concurrent source edit before ${action} operation ${changeBeforeOperation}.\n`;
+    checkpointPlugin.ensureParentFolders = async () => {
+      if (++preparedOperations === changeBeforeOperation) writeFixture(tableLog, concurrentSource);
+    };
+    await assert.rejects(checkpointForm!.submit(action === "pause" ? checkpointInput : {}), /Evidence source changed.*Rollback completed/);
+    assert.equal(fixtureFiles.get(tableLog)!.text, concurrentSource, "Concurrent source edits must survive compensation");
+    assert.equal(fixtureFiles.get(VAULT_PATHS.lifecycleLedger)!.text, lifecycleBeforeSourceRace);
+    assert.equal(fixtureFiles.get(VAULT_PATHS.receiptLedger)?.text ?? null, receiptsBeforeSourceRace);
+    if (changeBeforeOperation === 1) assert.equal(writes.length, 0, "First-operation source drift blocks every write");
+  }
+}
+console.log("session-workflow-runtime-tests PASS seven preserved/reused surfaces, verified terminal preview, checkpoint restart/stale-source review/retry, room/head/source races including async folder preparation, compensated receipt failure, repeated phase no-ops, stale-error focus, bounded readsets");

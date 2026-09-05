@@ -52,6 +52,14 @@ export interface SelectionAuthorization {
   currentSourceHash: string;
 }
 
+export interface OperatorCheckpoint {
+  readonly roomPath: string;
+  readonly sourcePath: string;
+  readonly sourceHash: string;
+  readonly situation: string;
+  readonly openQuestions: string;
+}
+
 export interface LifecycleEvent {
   schemaVersion: 1;
   recordKind: "lifecycle";
@@ -61,6 +69,7 @@ export interface LifecycleEvent {
   to: SessionPhase;
   selectionReviewId?: string;
   sourceHashes: Record<string, string>;
+  checkpoint?: OperatorCheckpoint;
   actor: string;
   timestamp: string;
   receiptId: string;
@@ -123,6 +132,7 @@ export interface LifecycleTransitionRequest {
   actor: string;
   timestamp: string;
   sourceHashes?: Readonly<Record<string, string>>;
+  checkpoint?: OperatorCheckpoint;
   selection?: SelectionAuthorization;
 }
 
@@ -250,12 +260,39 @@ function normalizeSourceHashes(sourceHashes: unknown): Record<string, string> {
   return normalized;
 }
 
+function validateOperatorCheckpoint(value: unknown, to: SessionPhase, sourceHashes: Readonly<Record<string, string>>): OperatorCheckpoint {
+  if (to !== "paused" || !isPlainRecord(value)) throw new TypeError("An operator checkpoint belongs only to a paused event.");
+  const keys = ["roomPath", "sourcePath", "sourceHash", "situation", "openQuestions"];
+  if (Object.keys(value).length !== keys.length || keys.some((key) => !Object.hasOwn(value, key))) throw new TypeError("Operator checkpoint fields are invalid.");
+  const roomPath = normalizeVaultTargetPath(value.roomPath, "checkpoint room");
+  const sourcePath = normalizeVaultTargetPath(value.sourcePath, "checkpoint source");
+  if (!roomPath.startsWith("1-Campaign/Sessions/") || !sourcePath.startsWith(`${roomPath}/`)) throw new TypeError("Checkpoint source must be inside its session room.");
+  const sourceHash = normalizedHash(value.sourceHash, "checkpoint source hash");
+  if (sourceHashes[sourcePath] !== sourceHash) throw new TypeError("Checkpoint source hash does not match lifecycle provenance.");
+  const text = (field: string): string => {
+    const input = value[field];
+    if (typeof input !== "string" || input.length > 4_096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(input)) throw new TypeError(`Checkpoint ${field} must be text of at most 4096 characters.`);
+    return input;
+  };
+  const situation = text("situation");
+  const openQuestions = text("openQuestions");
+  if (!situation.trim() && !openQuestions.trim()) throw new TypeError("Empty checkpoint should be omitted.");
+  return { roomPath, sourcePath, sourceHash, situation, openQuestions };
+}
+
+export function latestPauseCheckpoint(events: readonly LifecycleEvent[], sessionId: string): LifecycleEvent | null {
+  const validated = validateLifecycleEvents(events);
+  if (!validated.ok) throw new TypeError(validated.message);
+  return [...validated.state.events].reverse().find((event) => event.sessionId === sessionId && event.to === "paused") ?? null;
+}
+
 function eventIdentity(input: {
   sessionId: string;
   from: SessionPhase;
   to: SessionPhase;
   selectionReviewId?: string;
   sourceHashes: Record<string, string>;
+  checkpoint?: OperatorCheckpoint;
   actor: string;
   previousEventHash: string;
 }): Record<string, unknown> {
@@ -267,6 +304,7 @@ function eventIdentity(input: {
     to: input.to,
     selectionReviewId: input.selectionReviewId ?? null,
     sourceHashes: input.sourceHashes,
+    ...(input.checkpoint === undefined ? {} : { checkpoint: input.checkpoint }),
     actor: input.actor,
     previousEventHash: input.previousEventHash
   };
@@ -282,6 +320,7 @@ function eventHashPayload(event: Omit<LifecycleEvent, "eventHash">): Record<stri
     to: event.to,
     ...(event.selectionReviewId ? { selectionReviewId: event.selectionReviewId } : {}),
     sourceHashes: event.sourceHashes,
+    ...(event.checkpoint === undefined ? {} : { checkpoint: event.checkpoint }),
     actor: event.actor,
     timestamp: event.timestamp,
     receiptId: event.receiptId,
@@ -299,6 +338,7 @@ export function createLifecycleEvent(input: {
   to: SessionPhase;
   selectionReviewId?: string;
   sourceHashes?: Readonly<Record<string, string>>;
+  checkpoint?: OperatorCheckpoint;
   actor: string;
   timestamp: string;
   previousEventHash: string;
@@ -315,6 +355,7 @@ export function createLifecycleEvent(input: {
     throw new TypeError("idle -> selected requires an approved selectionReviewId.");
   }
   const sourceHashes = normalizeSourceHashes(input.sourceHashes ?? {});
+  const checkpoint = input.checkpoint === undefined ? undefined : validateOperatorCheckpoint(input.checkpoint, input.to, sourceHashes);
   const actor = normalizedText(input.actor, "actor", 256);
   const timestamp = normalizedTimestamp(input.timestamp, "timestamp");
   const previousEventHash = normalizedHash(input.previousEventHash, "previousEventHash");
@@ -324,6 +365,7 @@ export function createLifecycleEvent(input: {
     to: input.to,
     selectionReviewId,
     sourceHashes,
+    ...(checkpoint === undefined ? {} : { checkpoint }),
     actor,
     previousEventHash
   });
@@ -338,6 +380,7 @@ export function createLifecycleEvent(input: {
     to: input.to,
     ...(selectionReviewId ? { selectionReviewId } : {}),
     sourceHashes,
+    ...(checkpoint === undefined ? {} : { checkpoint }),
     actor,
     timestamp,
     receiptId,
@@ -361,7 +404,7 @@ function validateExactEventKeys(record: Record<string, unknown>): void {
     "previousEventHash",
     "eventHash"
   ]);
-  const allowed = new Set([...required, "selectionReviewId"]);
+  const allowed = new Set([...required, "selectionReviewId", "checkpoint"]);
   for (const key of Object.keys(record)) {
     if (!allowed.has(key)) throw new TypeError(`Lifecycle event contains unsupported field ${key}.`);
   }
@@ -385,6 +428,7 @@ function validateLifecycleEvent(value: unknown): LifecycleEvent {
       ? { selectionReviewId: normalizedIdentifier(value.selectionReviewId, "selectionReviewId") }
       : {}),
     sourceHashes: normalizeSourceHashes(value.sourceHashes),
+    ...(Object.hasOwn(value, "checkpoint") ? { checkpoint: validateOperatorCheckpoint(value.checkpoint, value.to, normalizeSourceHashes(value.sourceHashes)) } : {}),
     actor: normalizedText(value.actor, "actor", 256),
     timestamp: normalizedTimestamp(value.timestamp, "timestamp"),
     previousEventHash: normalizedHash(value.previousEventHash, "previousEventHash")
@@ -648,6 +692,7 @@ export function transitionSession(
       to: request.to,
       ...(selectionReviewId ? { selectionReviewId } : {}),
       sourceHashes,
+      ...(request.checkpoint === undefined ? {} : { checkpoint: request.checkpoint }),
       actor,
       timestamp,
       previousEventHash: current.state.headHash

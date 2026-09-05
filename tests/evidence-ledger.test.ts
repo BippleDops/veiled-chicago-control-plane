@@ -8,6 +8,7 @@ import {
   createEvidenceReviewPreview,
   createEvidenceReviewRecord,
   createMutationReceiptRecord,
+  evidenceContextSummary,
   evidenceSourceIdentity,
   EVIDENCE_LEDGER_LIMITS,
   LEGACY_DM_SELECTION_AUTHORITY_MODE,
@@ -177,6 +178,32 @@ assert.equal(validateEvidenceRecord(fact).fingerprint, fact.fingerprint);
 assert.equal(planLedgerAppend([fact], sameFactLater, NOW).status, "duplicate");
 
 const multiline = makeEvidence({ payloadVerbatim: "Line one\n\tLine two" });
+for (const status of ["present", "absent", "uncertain"] as const) {
+  const context = { kind: "attendance" as const, participant: "  Fixture participant  ", status, observationSource: "Explicit fixture table observation\nsource line" };
+  const attendance = createEvidenceRecord({ ...multiline, context });
+  assert.equal(attendance.payloadVerbatim, multiline.payloadVerbatim);
+  assert.ok(evidenceContextSummary(attendance).includes(status));
+  assert.ok(evidenceContextSummary(attendance).includes(context.observationSource));
+  assert.ok(evidenceContextSummary(attendance).includes(attendance.sessionOrConcern));
+  assert.deepEqual(validateEvidenceRecord(JSON.parse(serializeLedgerRecord(attendance))).context, context);
+  assert.notEqual(attendance.id, multiline.id);
+  assert.notEqual(attendance.fingerprint, multiline.fingerprint);
+  assert.throws(() => validateEvidenceRecord({ ...attendance, context: { ...context, status: "inferred" } }), /attendance status/);
+  assert.throws(() => validateEvidenceRecord({ ...attendance, context: { ...context, observationSource: "Changed witness" } }), /canonical identity/);
+  assert.throws(() => createEvidenceRecord({ ...attendance, context: { ...context, participant: "   " } }), /empty|blank/);
+  assert.throws(() => createEvidenceRecord({ ...attendance, context: { ...context, observationSource: "x".repeat(2049) } }), /exceeds/);
+  assert.throws(() => createEvidenceRecord({ ...attendance, evidenceType: "open-question" }), /requires/);
+}
+const temporaryRuling = createEvidenceRecord({ ...multiline, evidenceType: "ruling", authorityMode: "dm-ruling", context: { kind: "ruling", scope: "This scene only", expiry: "End of scene", citedSource: "Explicitly uncited", laterReview: "needed" } });
+assert.equal(temporaryRuling.reviewStatus, "pending");
+assert.equal(temporaryRuling.context?.kind, "ruling");
+assert.match(evidenceContextSummary(temporaryRuling), /This scene only.*End of scene.*Explicitly uncited.*needed.*does not adopt a lasting campaign rule/);
+assert.match(evidenceContextSummary(multiline), /No structured attendance.*do not infer/);
+assert.deepEqual(validateEvidenceRecord(JSON.parse(serializeLedgerRecord(temporaryRuling))), temporaryRuling);
+assert.throws(() => validateEvidenceRecord({ ...temporaryRuling, context: { ...temporaryRuling.context, lastingRule: true } }), /unsupported/);
+assert.throws(() => createEvidenceRecord({ ...temporaryRuling, evidenceType: "table-fact", authorityMode: "played-observation" }), /requires/);
+assert.deepEqual(createEvidenceRecord({ ...multiline, context: undefined }), multiline, "Absent context keeps existing record identity and fingerprint");
+assert.throws(() => validateEvidenceRecord({ ...multiline, context: undefined }), /context/);
 assert.equal(multiline.payloadVerbatim, "Line one\n\tLine two", "payloads remain verbatim");
 expectThrow(
   () => makeEvidence({ payloadVerbatim: `x${"y".repeat(EVIDENCE_LEDGER_LIMITS.payloadCharacters)}` }),

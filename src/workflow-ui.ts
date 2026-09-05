@@ -20,6 +20,7 @@ export type WorkflowField =
       required?: boolean;
       placeholder?: string;
       value?: string;
+      readOnly?: boolean;
     }
   | {
       id: string;
@@ -225,6 +226,7 @@ export class WorkflowFormModal extends Modal {
         control.id = fieldId;
         this.controls.set(field.id, control);
         control.setAttr("aria-labelledby", labelId);
+        if ((field.type === "text" || field.type === "textarea") && field.readOnly) control.setAttr("readonly", "");
         if (field.required) control.setAttr("aria-required", "true");
         if (field.description) {
           const descriptionElement = setting.descEl;
@@ -331,6 +333,7 @@ export class WorkflowFormModal extends Modal {
   }
 
   private updateValue(field: WorkflowField, value: string | boolean): void {
+    if ((field.type === "text" || field.type === "textarea") && field.readOnly) return;
     if (this.recoveryPending || this.draft?.frozen()) return;
     this.values[field.id] = value;
     if (!this.isMissing(field)) this.clearInvalid(field.id);

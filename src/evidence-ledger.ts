@@ -35,6 +35,10 @@ export type EvidenceSource =
   | { readonly path: string; readonly runtimeOrigin?: never }
   | { readonly path?: never; readonly runtimeOrigin: string };
 
+export type EvidenceContext =
+  | { readonly kind: "attendance"; readonly participant: string; readonly status: "present" | "absent" | "uncertain"; readonly observationSource: string }
+  | { readonly kind: "ruling"; readonly scope: string; readonly expiry: string; readonly citedSource: string; readonly laterReview: "needed" | "not-needed" | "uncertain" };
+
 export interface EvidenceRecord {
   readonly schemaVersion: 1;
   readonly recordKind: "evidence";
@@ -49,6 +53,7 @@ export interface EvidenceRecord {
   readonly payloadVerbatim: string;
   readonly captureTimestamp: string;
   readonly occurrenceId?: string;
+  readonly context?: EvidenceContext;
   readonly disposition: "pending";
   readonly reviewStatus: "pending";
   readonly fingerprint: string;
@@ -424,8 +429,34 @@ function evidenceIdentity(record: Omit<EvidenceRecord, "id" | "captureTimestamp"
     source: record.source,
     sourceSnapshotHash: record.sourceSnapshotHash,
     payloadVerbatim: record.payloadVerbatim,
-    ...(record.occurrenceId === undefined ? {} : { occurrenceId: record.occurrenceId })
+    ...(record.occurrenceId === undefined ? {} : { occurrenceId: record.occurrenceId }),
+    ...(record.context === undefined ? {} : { context: record.context })
   };
+}
+
+export function validateEvidenceContext(value: unknown, evidenceType: EvidenceType): EvidenceContext {
+  const context = objectValue(value, "evidence context");
+  const text = (field: string): string => {
+    const result = boundedString(context[field], `context ${field}`, 2_048, { lineBreaks: true });
+    if (!result.trim()) fail(`context ${field} must not be blank; state unknown explicitly where appropriate.`);
+    return result;
+  };
+  if (context.kind === "attendance" && evidenceType === "table-fact") {
+    exactKeys(context, "attendance context", ["kind", "participant", "status", "observationSource"]);
+    return { kind: "attendance", participant: text("participant"), status: literal(context.status, "attendance status", ["present", "absent", "uncertain"]), observationSource: text("observationSource") };
+  }
+  if (context.kind === "ruling" && evidenceType === "ruling") {
+    exactKeys(context, "ruling context", ["kind", "scope", "expiry", "citedSource", "laterReview"]);
+    return { kind: "ruling", scope: text("scope"), expiry: text("expiry"), citedSource: text("citedSource"), laterReview: literal(context.laterReview, "later review", ["needed", "not-needed", "uncertain"]) };
+  }
+  fail("Attendance context requires table-fact evidence; ruling context requires ruling evidence.");
+}
+
+export function evidenceContextSummary(record: EvidenceRecord): string {
+  if (!record.context) return "No structured attendance or ruling context was recorded; do not infer it.";
+  const context = validateEvidenceContext(record.context, record.evidenceType);
+  if (context.kind === "attendance") return `Attendance: ${context.participant} — ${context.status}. Observation source: ${context.observationSource}. Applies only to ${record.sessionOrConcern}; uncertainty remains unresolved.`;
+  return `Ruling scope: ${context.scope}. Expiry / ending condition: ${context.expiry}. Cited source: ${context.citedSource}. Later review: ${context.laterReview}. This does not adopt a lasting campaign rule.`;
 }
 
 function reviewDisposition(status: FinalReviewStatus): EvidenceReviewRecord["disposition"] {
@@ -467,6 +498,7 @@ export interface EvidenceRecordInput {
   readonly payloadVerbatim: string;
   readonly captureTimestamp: string;
   readonly occurrenceId?: string;
+  readonly context?: EvidenceContext;
 }
 
 function occurrenceIdentity(value: unknown): string {
@@ -495,6 +527,7 @@ export function createEvidenceRecord(input: EvidenceRecordInput): EvidenceRecord
     source: normalizeSource(input.source),
     sourceSnapshotHash: hashString(input.sourceSnapshotHash, "sourceSnapshotHash"),
     ...(input.occurrenceId === undefined ? {} : { occurrenceId: occurrenceIdentity(input.occurrenceId) }),
+    ...(input.context === undefined ? {} : { context: validateEvidenceContext(input.context, evidenceType) }),
     payloadVerbatim: boundedString(
       input.payloadVerbatim,
       "payloadVerbatim",
@@ -571,7 +604,7 @@ export function validateEvidenceRecord(value: unknown): EvidenceRecord {
     "disposition",
     "reviewStatus",
     "fingerprint"
-  ], ["occurrenceId"]);
+  ], ["occurrenceId", "context"]);
   if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("evidence record schemaVersion must be 1.");
   if (object.recordKind !== "evidence") fail("evidence record recordKind must be evidence.");
   const evidenceType = literal(object.evidenceType, "evidenceType", EVIDENCE_TYPES);
@@ -593,6 +626,7 @@ export function validateEvidenceRecord(value: unknown): EvidenceRecord {
     source: validateSource(object.source),
     sourceSnapshotHash: hashString(object.sourceSnapshotHash, "sourceSnapshotHash"),
     ...(Object.prototype.hasOwnProperty.call(object, "occurrenceId") ? { occurrenceId: occurrenceIdentity(object.occurrenceId) } : {}),
+    ...(Object.prototype.hasOwnProperty.call(object, "context") ? { context: validateEvidenceContext(object.context, evidenceType) } : {}),
     payloadVerbatim: boundedString(
       object.payloadVerbatim,
       "payloadVerbatim",

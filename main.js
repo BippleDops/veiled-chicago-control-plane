@@ -278,8 +278,32 @@ function evidenceIdentity(record) {
     source: record.source,
     sourceSnapshotHash: record.sourceSnapshotHash,
     payloadVerbatim: record.payloadVerbatim,
-    ...record.occurrenceId === void 0 ? {} : { occurrenceId: record.occurrenceId }
+    ...record.occurrenceId === void 0 ? {} : { occurrenceId: record.occurrenceId },
+    ...record.context === void 0 ? {} : { context: record.context }
   };
+}
+function validateEvidenceContext(value, evidenceType) {
+  const context = objectValue(value, "evidence context");
+  const text = (field) => {
+    const result = boundedString(context[field], `context ${field}`, 2048, { lineBreaks: true });
+    if (!result.trim()) fail(`context ${field} must not be blank; state unknown explicitly where appropriate.`);
+    return result;
+  };
+  if (context.kind === "attendance" && evidenceType === "table-fact") {
+    exactKeys(context, "attendance context", ["kind", "participant", "status", "observationSource"]);
+    return { kind: "attendance", participant: text("participant"), status: literal(context.status, "attendance status", ["present", "absent", "uncertain"]), observationSource: text("observationSource") };
+  }
+  if (context.kind === "ruling" && evidenceType === "ruling") {
+    exactKeys(context, "ruling context", ["kind", "scope", "expiry", "citedSource", "laterReview"]);
+    return { kind: "ruling", scope: text("scope"), expiry: text("expiry"), citedSource: text("citedSource"), laterReview: literal(context.laterReview, "later review", ["needed", "not-needed", "uncertain"]) };
+  }
+  fail("Attendance context requires table-fact evidence; ruling context requires ruling evidence.");
+}
+function evidenceContextSummary(record) {
+  if (!record.context) return "No structured attendance or ruling context was recorded; do not infer it.";
+  const context = validateEvidenceContext(record.context, record.evidenceType);
+  if (context.kind === "attendance") return `Attendance: ${context.participant} \u2014 ${context.status}. Observation source: ${context.observationSource}. Applies only to ${record.sessionOrConcern}; uncertainty remains unresolved.`;
+  return `Ruling scope: ${context.scope}. Expiry / ending condition: ${context.expiry}. Cited source: ${context.citedSource}. Later review: ${context.laterReview}. This does not adopt a lasting campaign rule.`;
 }
 function reviewDisposition(status) {
   switch (status) {
@@ -331,6 +355,7 @@ function createEvidenceRecord(input) {
     source: normalizeSource(input.source),
     sourceSnapshotHash: hashString(input.sourceSnapshotHash, "sourceSnapshotHash"),
     ...input.occurrenceId === void 0 ? {} : { occurrenceId: occurrenceIdentity(input.occurrenceId) },
+    ...input.context === void 0 ? {} : { context: validateEvidenceContext(input.context, evidenceType) },
     payloadVerbatim: boundedString(
       input.payloadVerbatim,
       "payloadVerbatim",
@@ -366,7 +391,7 @@ function validateEvidenceRecord(value) {
     "disposition",
     "reviewStatus",
     "fingerprint"
-  ], ["occurrenceId"]);
+  ], ["occurrenceId", "context"]);
   if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("evidence record schemaVersion must be 1.");
   if (object.recordKind !== "evidence") fail("evidence record recordKind must be evidence.");
   const evidenceType = literal(object.evidenceType, "evidenceType", EVIDENCE_TYPES);
@@ -388,6 +413,7 @@ function validateEvidenceRecord(value) {
     source: validateSource(object.source),
     sourceSnapshotHash: hashString(object.sourceSnapshotHash, "sourceSnapshotHash"),
     ...Object.prototype.hasOwnProperty.call(object, "occurrenceId") ? { occurrenceId: occurrenceIdentity(object.occurrenceId) } : {},
+    ...Object.prototype.hasOwnProperty.call(object, "context") ? { context: validateEvidenceContext(object.context, evidenceType) } : {},
     payloadVerbatim: boundedString(
       object.payloadVerbatim,
       "payloadVerbatim",
@@ -4472,6 +4498,30 @@ function normalizeSourceHashes(sourceHashes) {
   }
   return normalized;
 }
+function validateOperatorCheckpoint(value, to, sourceHashes) {
+  if (to !== "paused" || !isPlainRecord(value)) throw new TypeError("An operator checkpoint belongs only to a paused event.");
+  const keys = ["roomPath", "sourcePath", "sourceHash", "situation", "openQuestions"];
+  if (Object.keys(value).length !== keys.length || keys.some((key) => !Object.hasOwn(value, key))) throw new TypeError("Operator checkpoint fields are invalid.");
+  const roomPath = normalizeVaultTargetPath(value.roomPath, "checkpoint room");
+  const sourcePath = normalizeVaultTargetPath(value.sourcePath, "checkpoint source");
+  if (!roomPath.startsWith("1-Campaign/Sessions/") || !sourcePath.startsWith(`${roomPath}/`)) throw new TypeError("Checkpoint source must be inside its session room.");
+  const sourceHash = normalizedHash(value.sourceHash, "checkpoint source hash");
+  if (sourceHashes[sourcePath] !== sourceHash) throw new TypeError("Checkpoint source hash does not match lifecycle provenance.");
+  const text = (field) => {
+    const input = value[field];
+    if (typeof input !== "string" || input.length > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(input)) throw new TypeError(`Checkpoint ${field} must be text of at most 4096 characters.`);
+    return input;
+  };
+  const situation = text("situation");
+  const openQuestions = text("openQuestions");
+  if (!situation.trim() && !openQuestions.trim()) throw new TypeError("Empty checkpoint should be omitted.");
+  return { roomPath, sourcePath, sourceHash, situation, openQuestions };
+}
+function latestPauseCheckpoint(events, sessionId) {
+  const validated = validateLifecycleEvents(events);
+  if (!validated.ok) throw new TypeError(validated.message);
+  return [...validated.state.events].reverse().find((event) => event.sessionId === sessionId && event.to === "paused") ?? null;
+}
 function eventIdentity(input) {
   return {
     schemaVersion: 1,
@@ -4481,6 +4531,7 @@ function eventIdentity(input) {
     to: input.to,
     selectionReviewId: input.selectionReviewId ?? null,
     sourceHashes: input.sourceHashes,
+    ...input.checkpoint === void 0 ? {} : { checkpoint: input.checkpoint },
     actor: input.actor,
     previousEventHash: input.previousEventHash
   };
@@ -4495,6 +4546,7 @@ function eventHashPayload(event) {
     to: event.to,
     ...event.selectionReviewId ? { selectionReviewId: event.selectionReviewId } : {},
     sourceHashes: event.sourceHashes,
+    ...event.checkpoint === void 0 ? {} : { checkpoint: event.checkpoint },
     actor: event.actor,
     timestamp: event.timestamp,
     receiptId: event.receiptId,
@@ -4515,6 +4567,7 @@ function createLifecycleEvent(input) {
     throw new TypeError("idle -> selected requires an approved selectionReviewId.");
   }
   const sourceHashes = normalizeSourceHashes(input.sourceHashes ?? {});
+  const checkpoint = input.checkpoint === void 0 ? void 0 : validateOperatorCheckpoint(input.checkpoint, input.to, sourceHashes);
   const actor = normalizedText(input.actor, "actor", 256);
   const timestamp = normalizedTimestamp(input.timestamp, "timestamp");
   const previousEventHash = normalizedHash(input.previousEventHash, "previousEventHash");
@@ -4524,6 +4577,7 @@ function createLifecycleEvent(input) {
     to: input.to,
     selectionReviewId,
     sourceHashes,
+    ...checkpoint === void 0 ? {} : { checkpoint },
     actor,
     previousEventHash
   });
@@ -4538,6 +4592,7 @@ function createLifecycleEvent(input) {
     to: input.to,
     ...selectionReviewId ? { selectionReviewId } : {},
     sourceHashes,
+    ...checkpoint === void 0 ? {} : { checkpoint },
     actor,
     timestamp,
     receiptId,
@@ -4560,7 +4615,7 @@ function validateExactEventKeys(record) {
     "previousEventHash",
     "eventHash"
   ]);
-  const allowed = /* @__PURE__ */ new Set([...required, "selectionReviewId"]);
+  const allowed = /* @__PURE__ */ new Set([...required, "selectionReviewId", "checkpoint"]);
   for (const key of Object.keys(record)) {
     if (!allowed.has(key)) throw new TypeError(`Lifecycle event contains unsupported field ${key}.`);
   }
@@ -4581,6 +4636,7 @@ function validateLifecycleEvent(value) {
     to: value.to,
     ...value.selectionReviewId !== void 0 ? { selectionReviewId: normalizedIdentifier(value.selectionReviewId, "selectionReviewId") } : {},
     sourceHashes: normalizeSourceHashes(value.sourceHashes),
+    ...Object.hasOwn(value, "checkpoint") ? { checkpoint: validateOperatorCheckpoint(value.checkpoint, value.to, normalizeSourceHashes(value.sourceHashes)) } : {},
     actor: normalizedText(value.actor, "actor", 256),
     timestamp: normalizedTimestamp(value.timestamp, "timestamp"),
     previousEventHash: normalizedHash(value.previousEventHash, "previousEventHash")
@@ -4804,6 +4860,7 @@ function transitionSession(events, request) {
       to: request.to,
       ...selectionReviewId ? { selectionReviewId } : {},
       sourceHashes,
+      ...request.checkpoint === void 0 ? {} : { checkpoint: request.checkpoint },
       actor,
       timestamp,
       previousEventHash: current.state.headHash
@@ -6378,6 +6435,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
         control.id = fieldId;
         this.controls.set(field.id, control);
         control.setAttr("aria-labelledby", labelId);
+        if ((field.type === "text" || field.type === "textarea") && field.readOnly) control.setAttr("readonly", "");
         if (field.required) control.setAttr("aria-required", "true");
         if (field.description) {
           const descriptionElement = setting.descEl;
@@ -6479,6 +6537,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.errorEl.setText(message);
   }
   updateValue(field, value) {
+    if ((field.type === "text" || field.type === "textarea") && field.readOnly) return;
     if (this.recoveryPending || this.draft?.frozen()) return;
     this.values[field.id] = value;
     if (!this.isMissing(field)) this.clearInvalid(field.id);
@@ -6824,6 +6883,18 @@ var AI_POLICY_PATH = "9-System/Docs/Vault Operations/AI Context and Tool Policy.
 var AI_EVALUATION_CORPUS_PATH = "9-System/Evaluation/Veiled Chicago 4.0/retrieval-ai-corpus.json";
 var MAX_SELECTION_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
 var MAX_REVIEW_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
+function captureEvidenceContext(type, values) {
+  if (type === "table-fact") {
+    const status = stringValue(values, "attendance");
+    if (status === "none") {
+      if (stringValue(values, "participant").trim() || stringValue(values, "observationSource").trim()) throw new Error("Choose an attendance status to retain the participant and observation source, or clear those attendance fields.");
+      return void 0;
+    }
+    return validateEvidenceContext({ kind: "attendance", status, participant: stringValue(values, "participant"), observationSource: stringValue(values, "observationSource") }, type);
+  }
+  if (type === "ruling") return validateEvidenceContext({ kind: "ruling", scope: stringValue(values, "scope"), expiry: stringValue(values, "expiry"), citedSource: stringValue(values, "citedSource"), laterReview: stringValue(values, "laterReview") }, type);
+  return void 0;
+}
 var DEFAULT_SETTINGS = {
   automationEnabled: false,
   pythonExecutable: "",
@@ -8944,7 +9015,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         await this.openRequiredSessionSurfaces();
         return;
       case "pause-session":
-        await this.transitionActiveSession("paused", "Pause session");
+        await this.openPauseSession();
         return;
       case "resume-active-session":
         await this.resumeActiveSession();
@@ -9087,7 +9158,18 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           type: "textarea",
           required: true,
           placeholder: config.payloadPlaceholder
-        }
+        },
+        ...config.evidenceType === "table-fact" ? [
+          { id: "attendance", label: "Attendance observation", type: "select", value: "none", options: { none: "Not an attendance record", present: "Present", absent: "Absent", uncertain: "Uncertain" } },
+          { id: "participant", label: "Attendance participant", type: "text", description: "Required for attendance. Name only the explicitly observed participant; never infer from a portrait, sheet or encounter." },
+          { id: "observationSource", label: "Attendance observation source", type: "text", description: "Required for attendance: who observed or reported this, or an exact source reference. State unknown explicitly when uncertain." }
+        ] : [],
+        ...config.evidenceType === "ruling" ? [
+          { id: "scope", label: "Ruling scope", type: "textarea", required: true, placeholder: "Exact scene, actor, action or session covered" },
+          { id: "expiry", label: "Expiry or ending condition", type: "text", required: true, placeholder: "For example: end of this scene; or explicitly unresolved" },
+          { id: "citedSource", label: "Cited source", type: "text", required: true, placeholder: "Rule/source reference, or explicitly uncited / unknown" },
+          { id: "laterReview", label: "Later review needed", type: "select", value: "uncertain", options: { uncertain: "Uncertain", needed: "Needed", "not-needed": "Not needed for this limited ruling" } }
+        ] : []
       ],
       "Capture evidence",
       async (values, draft) => {
@@ -9095,6 +9177,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         const audience = stringValue(values, "audience");
         if (!isAudience(audience)) throw new Error("Evidence audience must be dm, players, or both.");
         const timestamp = draft.submittedAt;
+        const context = captureEvidenceContext(config.evidenceType, values);
         const record = createEvidenceRecord({
           evidenceType: config.evidenceType,
           authorityMode: config.authorityMode,
@@ -9105,7 +9188,8 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           sourceSnapshotHash: sha256Hex(payload),
           payloadVerbatim: payload,
           captureTimestamp: timestamp,
-          occurrenceId: draft.occurrenceId
+          occurrenceId: draft.occurrenceId,
+          ...context ? { context } : {}
         });
         await this.pinCaptureEvidence(draft, record);
         const [evidenceJsonl, receiptJsonl] = await Promise.all([
@@ -9120,6 +9204,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           timestamp
         });
         await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`, () => this.assertCaptureScope(draft));
+      },
+      (values) => {
+        captureEvidenceContext(config.evidenceType, values);
       }
     );
   }
@@ -9313,7 +9400,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(currentEvidence) }
         ];
         if (target.source.path) evidenceSources.push({ path: target.source.path, contentHash: currentSourceHash2 });
-        const proposal = { ...plan.proposal, evidenceSources };
+        const proposal = { ...plan.proposal, evidenceSources, summary: `${plan.proposal.summary} ${evidenceContextSummary(target)}` };
         validateProposal(proposal);
         this.reviewProposal(proposal);
       }
@@ -9941,23 +10028,62 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     if (missing.length > 0) throw new Error(`Session workspace blocked; missing required surface(s): ${missing.join(", ")}`);
     for (const surface of plan.surfaces) await this.openFile(this.fileAt(surface.targetPath), true);
   }
-  async transitionActiveSession(to, title) {
+  async openPauseSession() {
+    const active = this.requireActiveSession();
+    const current = await this.currentLifecycleState();
+    if (!current.ok) throw new Error(`Pause blocked: ${current.message}`);
+    const phase = current.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName))?.phase;
+    if (phase === "paused") {
+      new import_obsidian3.Notice("Already paused; the existing checkpoint is retained and no event was written.");
+      return;
+    }
+    if (phase !== "live") throw new Error(`Pause requires live state; current state is ${phase ?? "idle"}.`);
+    const sourcePath = `${active.roomPath}/${active.displayName} Table Log.md`;
+    const source = this.fileAt(sourcePath);
+    if (!source) throw new Error(`Pause checkpoint source is missing: ${sourcePath}`);
+    const sourceHash = contentHash(await this.app.vault.read(source));
+    const binding = { scope: this.captureScope(active), headHash: current.state.headHash, source: { path: sourcePath, contentHash: sourceHash } };
+    this.openWorkflowModal(
+      `Pause ${active.displayName}`,
+      `Optional operator checkpoint, stored only when you press Pause. It records no fictional time or resolved action. Bound source: ${sourcePath} \xB7 ${sourceHash}. Closing cancels this pause.`,
+      [
+        { id: "situation", label: "Current situation (optional)", type: "textarea", description: "Keep the exact current situation compact; at most 4096 characters." },
+        { id: "openQuestions", label: "Open questions / pending actions (optional)", type: "textarea", description: "Leave decisions unresolved; at most 4096 characters." }
+      ],
+      "Pause session",
+      async (values) => {
+        const situation = stringValue(values, "situation");
+        const openQuestions = stringValue(values, "openQuestions");
+        const checkpoint = situation.trim() || openQuestions.trim() ? { roomPath: active.roomPath, sourcePath, sourceHash, situation, openQuestions } : void 0;
+        await this.transitionActiveSession("paused", "Pause session", binding, checkpoint);
+      }
+    );
+  }
+  assertSessionTransitionBinding(binding) {
+    const scope = this.captureScope(this.requireActiveSession());
+    if (JSON.stringify(scope) !== JSON.stringify(binding.scope)) throw new Error("Active session or vault changed after the checkpoint review opened. Reopen the workflow in its original session.");
+  }
+  async transitionActiveSession(to, title, binding, checkpoint) {
+    if (binding) this.assertSessionTransitionBinding(binding);
     const active = this.requireActiveSession();
     const sessionId = lifecycleSessionId(active.displayName);
     const currentLifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
     const current = parseLifecycleJsonl(currentLifecycleJsonl ?? "");
     if (!current.ok) throw new Error(`Lifecycle transition blocked: ${current.message}`);
+    if (binding && current.state.headHash !== binding.headHash) throw new Error("Lifecycle changed after checkpoint review. Reopen the workflow for its current state.");
     const phase = current.state.sessions.find((session) => session.sessionId === sessionId)?.phase ?? "idle";
     const selection = to === "live" ? await this.selectionAuthorization(active) : null;
+    const currentReceiptJsonl = await this.readOptionalLedger(VAULT_PATHS.receiptLedger);
     const plan = buildLifecycleTransitionProposal({
       currentLifecycleJsonl,
-      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      currentReceiptJsonl,
       request: {
         sessionId,
         to,
         actor: "DM",
         timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-        ...selection ? { sourceHashes: selection.sourceHashes } : {}
+        sourceHashes: { ...selection?.sourceHashes, ...binding ? { [binding.source.path]: binding.source.contentHash } : {} },
+        ...checkpoint ? { checkpoint } : {}
       }
     });
     if (plan.status === "blocked") throw new Error(`${title} blocked [${plan.code}]: ${plan.message}`);
@@ -9966,11 +10092,17 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       return;
     }
     if (!plan.proposal) throw new Error(`${title} produced no lifecycle proposal.`);
-    const transitionEvidenceSources = selection ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(await this.readOptionalLedger(VAULT_PATHS.evidenceLedger) ?? "") }] : [];
+    const transitionEvidenceSources = [
+      ...selection ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(await this.readOptionalLedger(VAULT_PATHS.evidenceLedger) ?? "") }] : [],
+      ...binding ? [binding.source] : []
+    ];
     if (selection?.evidence.source.path) transitionEvidenceSources.push({ path: selection.evidence.source.path, contentHash: selection.evidence.sourceSnapshotHash });
-    const proposal = selection ? { ...plan.proposal, evidenceSources: transitionEvidenceSources } : plan.proposal;
+    const proposal = { ...plan.proposal, evidenceSources: transitionEvidenceSources };
     validateProposal(proposal);
-    await this.executeCandidateProposal(proposal);
+    await this.executeCandidateProposal(proposal, binding ? () => this.assertSessionTransitionBinding(binding) : void 0, {
+      [VAULT_PATHS.lifecycleLedger]: currentLifecycleJsonl === null ? null : contentHash(currentLifecycleJsonl),
+      [VAULT_PATHS.receiptLedger]: currentReceiptJsonl === null ? null : contentHash(currentReceiptJsonl)
+    });
     new import_obsidian3.Notice(`${title}: ${to}.`, 7e3);
   }
   async resumeActiveSession() {
@@ -9979,14 +10111,45 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     if (!state.ok) throw new Error(`Session recovery blocked: ${state.message}`);
     const current = state.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName));
     if (!current) throw new Error(`No lifecycle record exists for ${active.displayName}; prepare it first.`);
-    if (current.phase === "live") {
+    if (current.phase !== "paused" && current.phase !== "live") throw new Error(`Resume requires paused or live state; current state is ${current.phase}.`);
+    const pausedEvent = latestPauseCheckpoint(state.state.events, current.sessionId);
+    const checkpoint = pausedEvent?.checkpoint;
+    if (current.phase === "live" && !checkpoint) {
       await this.openRequiredSessionSurfaces();
       new import_obsidian3.Notice(`${active.displayName} resumed after restart; existing live state reused.`, 7e3);
       return;
     }
-    if (current.phase !== "paused") throw new Error(`Resume requires paused or live state; current state is ${current.phase}.`);
-    await this.transitionActiveSession("live", "Resume active session");
-    await this.openRequiredSessionSurfaces();
+    if (checkpoint && checkpoint.roomPath !== active.roomPath) throw new Error("Checkpoint belongs to a different session room. Recovery is blocked.");
+    const sourcePath = checkpoint?.sourcePath ?? `${active.roomPath}/${active.displayName} Table Log.md`;
+    const source = this.fileAt(sourcePath);
+    if (!source) throw new Error(`Resume review source is missing: ${sourcePath}`);
+    const sourceText = await this.app.vault.read(source);
+    const sourceHash = contentHash(sourceText);
+    const stale = checkpoint !== void 0 && sourceHash !== checkpoint.sourceHash;
+    const binding = { scope: this.captureScope(active), headHash: state.state.headHash, source: { path: sourcePath, contentHash: sourceHash } };
+    this.openWorkflowModal(
+      `Resume ${active.displayName}`,
+      `${stale ? "Saved checkpoint is stale: its source changed since Pause. Review the current source below before resuming." : checkpoint ? "Saved operator checkpoint; source still matches Pause." : "No operator checkpoint was saved at Pause."} Session room: ${active.roomPath}. Pause event: ${pausedEvent?.id ?? "none"}. Resume never advances fictional time or resolves a pending action.`,
+      [
+        ...checkpoint ? [
+          { id: "situation", label: "Saved situation (read only)", type: "textarea", readOnly: true, value: checkpoint.situation },
+          { id: "openQuestions", label: "Saved open questions (read only)", type: "textarea", readOnly: true, value: checkpoint.openQuestions }
+        ] : [],
+        { id: "source", label: "Current Table Log for review (read only)", description: `${sourcePath} \xB7 ${sourceHash}`, type: "textarea", readOnly: true, value: sourceText }
+      ],
+      current.phase === "live" ? "Reopen existing live session" : "Resume reviewed session",
+      async () => {
+        this.assertSessionTransitionBinding(binding);
+        if (current.phase === "paused") await this.transitionActiveSession("live", "Resume active session", binding);
+        else {
+          const latest = await this.currentLifecycleState();
+          const currentSource = this.fileAt(sourcePath);
+          if (!latest.ok || latest.state.headHash !== binding.headHash || !currentSource || contentHash(await this.app.vault.read(currentSource)) !== sourceHash) throw new Error("Session or source changed after review. Reopen Resume for a fresh review.");
+        }
+        this.assertSessionTransitionBinding(binding);
+        await this.openRequiredSessionSurfaces();
+      }
+    );
   }
   async findContextManifest(active, selectionReviewId) {
     const folder = this.app.vault.getAbstractFileByPath(active.roomPath);
@@ -10509,7 +10672,7 @@ ${file.stat.mtime}`);
       this.announceToViews(`${label}: conflict recorded; no canon unlock occurred.`);
     }
   }
-  async executeCandidateProposal(proposal, beforeWrite) {
+  async executeCandidateProposal(proposal, beforeWrite, expectedTargets) {
     const capture = async (path) => {
       const target = this.app.vault.getAbstractFileByPath(path);
       if (target instanceof import_obsidian3.TFolder) return buildTargetBaseline(path, "folder", null, null, null);
@@ -10521,6 +10684,10 @@ ${file.stat.mtime}`);
       Promise.all(proposal.operations.map((operation) => capture(operation.path))),
       Promise.all((proposal.evidenceSources ?? []).map((source) => capture(source.path)))
     ]);
+    for (const [path, hash] of Object.entries(expectedTargets ?? {})) {
+      const baseline = targetBaselines.find((entry) => entry.path === path);
+      if (!baseline || baseline.contentHash !== hash || baseline.kind !== (hash === null ? "missing" : "file")) throw new Error(`Target changed after workflow review: ${path}`);
+    }
     const reviewed = { ...proposal, targetBaselines, evidenceBaselines };
     validateReviewedProposal(reviewed);
     await this.executeReviewedProposal(reviewed, beforeWrite);
@@ -10587,7 +10754,7 @@ ${file.stat.mtime}`);
     this.reviewProposal(proposal, async () => this.assertCaptureScope(draft), () => this.completeCapture(draft));
     return false;
   }
-  openCaptureWorkflow(kind, active, heading, description, fields, submitLabel, onSubmit) {
+  openCaptureWorkflow(kind, active, heading, description, fields, submitLabel, onSubmit, validateValues) {
     if (this.openCaptureKinds.has(kind)) {
       new import_obsidian3.Notice("This capture form is already open. Finish or close it before opening another.");
       return;
@@ -10621,6 +10788,7 @@ ${file.stat.mtime}`);
         this.assertCaptureScope(draft);
         const fieldsBlocked = captureDraftFieldsBlock(draft, fields);
         if (fieldsBlocked) throw new Error(fieldsBlocked);
+        validateValues?.(values);
         draft = updateCaptureDraft(draft, values, true);
         this.settings.captureDrafts = storeCaptureDraft(readCaptureDrafts(this.settings.captureDrafts), draft);
         await this.saveSettings();
@@ -10696,7 +10864,9 @@ ${file.stat.mtime}`);
         beforeWrite?.();
         if (this.unloading) throw new Error("The plugin unloaded before all reviewed operations completed.");
         await this.ensureParentFolders(item.operation.path);
+        await this.assertEvidenceSourcesUnchanged(proposal);
         if (this.unloading) throw new Error("The plugin unloaded before the next reviewed operation.");
+        beforeWrite?.();
         if (item.mode === "create") {
           if (this.app.vault.getAbstractFileByPath(item.operation.path)) {
             throw new Error(`Reviewed create target changed after preflight: ${item.operation.path}`);

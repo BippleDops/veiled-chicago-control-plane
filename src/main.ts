@@ -102,11 +102,14 @@ import {
   createCanonProposalRecord,
   createEvidenceRecord,
   createMutationReceiptRecord,
+  evidenceContextSummary,
   evidenceSourceIdentity,
   parseLedgerJsonl,
   serializeLedgerRecord,
   sha256Hex,
+  validateEvidenceContext,
   type EvidenceAudience,
+  type EvidenceContext,
   type EvidenceRecord,
   type EvidenceReviewRecord,
   type FinalReviewStatus,
@@ -133,10 +136,12 @@ import {
   buildCloseoutPacket,
   buildContextManifest,
   buildRequiredSurfacePlan,
+  latestPauseCheckpoint,
   parseLifecycleJsonl,
   recoverLifecycleFromJsonl,
   type ContextSourceInput,
   type CloseoutRecordReference,
+  type OperatorCheckpoint,
   type SessionPhase
 } from "./session-lifecycle";
 import {
@@ -220,6 +225,25 @@ interface EvidenceCaptureConfig {
   readonly payloadPlaceholder?: string;
   readonly defaultAudience?: EvidenceAudience;
   readonly payloadPrefix?: string;
+}
+
+function captureEvidenceContext(type: EvidenceCaptureConfig["evidenceType"], values: WorkflowValues): EvidenceContext | undefined {
+  if (type === "table-fact") {
+    const status = stringValue(values, "attendance");
+    if (status === "none") {
+      if (stringValue(values, "participant").trim() || stringValue(values, "observationSource").trim()) throw new Error("Choose an attendance status to retain the participant and observation source, or clear those attendance fields.");
+      return undefined;
+    }
+    return validateEvidenceContext({ kind: "attendance", status, participant: stringValue(values, "participant"), observationSource: stringValue(values, "observationSource") }, type);
+  }
+  if (type === "ruling") return validateEvidenceContext({ kind: "ruling", scope: stringValue(values, "scope"), expiry: stringValue(values, "expiry"), citedSource: stringValue(values, "citedSource"), laterReview: stringValue(values, "laterReview") }, type);
+  return undefined;
+}
+
+interface SessionTransitionBinding {
+  readonly scope: CaptureScope;
+  readonly headHash: string;
+  readonly source: { path: string; contentHash: string };
 }
 
 interface PlayerExportReceipt {
@@ -2804,7 +2828,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         await this.openRequiredSessionSurfaces();
         return;
       case "pause-session":
-        await this.transitionActiveSession("paused", "Pause session");
+        await this.openPauseSession();
         return;
       case "resume-active-session":
         await this.resumeActiveSession();
@@ -2948,7 +2972,18 @@ export default class VeiledChicagoControlPlane extends Plugin {
           type: "textarea",
           required: true,
           placeholder: config.payloadPlaceholder
-        }
+        },
+        ...(config.evidenceType === "table-fact" ? [
+          { id: "attendance", label: "Attendance observation", type: "select" as const, value: "none", options: { none: "Not an attendance record", present: "Present", absent: "Absent", uncertain: "Uncertain" } },
+          { id: "participant", label: "Attendance participant", type: "text" as const, description: "Required for attendance. Name only the explicitly observed participant; never infer from a portrait, sheet or encounter." },
+          { id: "observationSource", label: "Attendance observation source", type: "text" as const, description: "Required for attendance: who observed or reported this, or an exact source reference. State unknown explicitly when uncertain." }
+        ] : []),
+        ...(config.evidenceType === "ruling" ? [
+          { id: "scope", label: "Ruling scope", type: "textarea" as const, required: true, placeholder: "Exact scene, actor, action or session covered" },
+          { id: "expiry", label: "Expiry or ending condition", type: "text" as const, required: true, placeholder: "For example: end of this scene; or explicitly unresolved" },
+          { id: "citedSource", label: "Cited source", type: "text" as const, required: true, placeholder: "Rule/source reference, or explicitly uncited / unknown" },
+          { id: "laterReview", label: "Later review needed", type: "select" as const, value: "uncertain", options: { uncertain: "Uncertain", needed: "Needed", "not-needed": "Not needed for this limited ruling" } }
+        ] : [])
       ],
       "Capture evidence",
       async (values, draft) => {
@@ -2956,6 +2991,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         const audience = stringValue(values, "audience");
         if (!isAudience(audience)) throw new Error("Evidence audience must be dm, players, or both.");
         const timestamp = draft.submittedAt!;
+        const context = captureEvidenceContext(config.evidenceType, values);
         const record = createEvidenceRecord({
           evidenceType: config.evidenceType,
           authorityMode: config.authorityMode,
@@ -2966,7 +3002,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
           sourceSnapshotHash: sha256Hex(payload),
           payloadVerbatim: payload,
           captureTimestamp: timestamp,
-          occurrenceId: draft.occurrenceId
+          occurrenceId: draft.occurrenceId,
+          ...(context ? { context } : {})
         });
         await this.pinCaptureEvidence(draft, record);
         const [evidenceJsonl, receiptJsonl] = await Promise.all([
@@ -2981,7 +3018,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
           timestamp
         });
         await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`, () => this.assertCaptureScope(draft));
-      }
+      },
+      (values) => { captureEvidenceContext(config.evidenceType, values); }
     );
   }
 
@@ -3175,7 +3213,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
           { path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(currentEvidence) }
         ];
         if (target.source.path) evidenceSources.push({ path: target.source.path, contentHash: currentSourceHash });
-        const proposal = { ...plan.proposal, evidenceSources };
+        const proposal = { ...plan.proposal, evidenceSources, summary: `${plan.proposal.summary} ${evidenceContextSummary(target)}` };
         validateProposal(proposal);
         this.reviewProposal(proposal);
       }
@@ -3841,23 +3879,64 @@ export default class VeiledChicagoControlPlane extends Plugin {
     for (const surface of plan.surfaces) await this.openFile(this.fileAt(surface.targetPath), true);
   }
 
-  private async transitionActiveSession(to: SessionPhase, title: string): Promise<void> {
+  private async openPauseSession(): Promise<void> {
+    const active = this.requireActiveSession();
+    const current = await this.currentLifecycleState();
+    if (!current.ok) throw new Error(`Pause blocked: ${current.message}`);
+    const phase = current.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName))?.phase;
+    if (phase === "paused") {
+      new Notice("Already paused; the existing checkpoint is retained and no event was written.");
+      return;
+    }
+    if (phase !== "live") throw new Error(`Pause requires live state; current state is ${phase ?? "idle"}.`);
+    const sourcePath = `${active.roomPath}/${active.displayName} Table Log.md`;
+    const source = this.fileAt(sourcePath);
+    if (!source) throw new Error(`Pause checkpoint source is missing: ${sourcePath}`);
+    const sourceHash = contentHash(await this.app.vault.read(source));
+    const binding = { scope: this.captureScope(active), headHash: current.state.headHash, source: { path: sourcePath, contentHash: sourceHash } };
+    this.openWorkflowModal(
+      `Pause ${active.displayName}`,
+      `Optional operator checkpoint, stored only when you press Pause. It records no fictional time or resolved action. Bound source: ${sourcePath} · ${sourceHash}. Closing cancels this pause.`,
+      [
+        { id: "situation", label: "Current situation (optional)", type: "textarea", description: "Keep the exact current situation compact; at most 4096 characters." },
+        { id: "openQuestions", label: "Open questions / pending actions (optional)", type: "textarea", description: "Leave decisions unresolved; at most 4096 characters." }
+      ],
+      "Pause session",
+      async (values) => {
+        const situation = stringValue(values, "situation");
+        const openQuestions = stringValue(values, "openQuestions");
+        const checkpoint = situation.trim() || openQuestions.trim() ? { roomPath: active.roomPath, sourcePath, sourceHash, situation, openQuestions } : undefined;
+        await this.transitionActiveSession("paused", "Pause session", binding, checkpoint);
+      }
+    );
+  }
+
+  private assertSessionTransitionBinding(binding: SessionTransitionBinding): void {
+    const scope = this.captureScope(this.requireActiveSession());
+    if (JSON.stringify(scope) !== JSON.stringify(binding.scope)) throw new Error("Active session or vault changed after the checkpoint review opened. Reopen the workflow in its original session.");
+  }
+
+  private async transitionActiveSession(to: SessionPhase, title: string, binding?: SessionTransitionBinding, checkpoint?: OperatorCheckpoint): Promise<void> {
+    if (binding) this.assertSessionTransitionBinding(binding);
     const active = this.requireActiveSession();
     const sessionId = lifecycleSessionId(active.displayName);
     const currentLifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
     const current = parseLifecycleJsonl(currentLifecycleJsonl ?? "");
     if (!current.ok) throw new Error(`Lifecycle transition blocked: ${current.message}`);
+    if (binding && current.state.headHash !== binding.headHash) throw new Error("Lifecycle changed after checkpoint review. Reopen the workflow for its current state.");
     const phase = current.state.sessions.find((session) => session.sessionId === sessionId)?.phase ?? "idle";
     const selection = to === "live" ? await this.selectionAuthorization(active) : null;
+    const currentReceiptJsonl = await this.readOptionalLedger(VAULT_PATHS.receiptLedger);
     const plan = buildLifecycleTransitionProposal({
       currentLifecycleJsonl,
-      currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger),
+      currentReceiptJsonl,
       request: {
         sessionId,
         to,
         actor: "DM",
         timestamp: new Date().toISOString(),
-        ...(selection ? { sourceHashes: selection.sourceHashes } : {})
+        sourceHashes: { ...selection?.sourceHashes, ...(binding ? { [binding.source.path]: binding.source.contentHash } : {}) },
+        ...(checkpoint ? { checkpoint } : {})
       }
     });
     if (plan.status === "blocked") throw new Error(`${title} blocked [${plan.code}]: ${plan.message}`);
@@ -3866,13 +3945,17 @@ export default class VeiledChicagoControlPlane extends Plugin {
       return;
     }
     if (!plan.proposal) throw new Error(`${title} produced no lifecycle proposal.`);
-    const transitionEvidenceSources: Array<{ path: string; contentHash: string }> = selection
-      ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash((await this.readOptionalLedger(VAULT_PATHS.evidenceLedger)) ?? "") }]
-      : [];
+    const transitionEvidenceSources: Array<{ path: string; contentHash: string }> = [
+      ...(selection ? [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash((await this.readOptionalLedger(VAULT_PATHS.evidenceLedger)) ?? "") }] : []),
+      ...(binding ? [binding.source] : [])
+    ];
     if (selection?.evidence.source.path) transitionEvidenceSources.push({ path: selection.evidence.source.path, contentHash: selection.evidence.sourceSnapshotHash });
-    const proposal = selection ? { ...plan.proposal, evidenceSources: transitionEvidenceSources } : plan.proposal;
+    const proposal = { ...plan.proposal, evidenceSources: transitionEvidenceSources };
     validateProposal(proposal);
-    await this.executeCandidateProposal(proposal);
+    await this.executeCandidateProposal(proposal, binding ? () => this.assertSessionTransitionBinding(binding) : undefined, {
+      [VAULT_PATHS.lifecycleLedger]: currentLifecycleJsonl === null ? null : contentHash(currentLifecycleJsonl),
+      [VAULT_PATHS.receiptLedger]: currentReceiptJsonl === null ? null : contentHash(currentReceiptJsonl)
+    });
     new Notice(`${title}: ${to}.`, 7000);
   }
 
@@ -3882,14 +3965,45 @@ export default class VeiledChicagoControlPlane extends Plugin {
     if (!state.ok) throw new Error(`Session recovery blocked: ${state.message}`);
     const current = state.state.sessions.find((session) => session.sessionId === lifecycleSessionId(active.displayName));
     if (!current) throw new Error(`No lifecycle record exists for ${active.displayName}; prepare it first.`);
-    if (current.phase === "live") {
+    if (current.phase !== "paused" && current.phase !== "live") throw new Error(`Resume requires paused or live state; current state is ${current.phase}.`);
+    const pausedEvent = latestPauseCheckpoint(state.state.events, current.sessionId);
+    const checkpoint = pausedEvent?.checkpoint;
+    if (current.phase === "live" && !checkpoint) {
       await this.openRequiredSessionSurfaces();
       new Notice(`${active.displayName} resumed after restart; existing live state reused.`, 7000);
       return;
     }
-    if (current.phase !== "paused") throw new Error(`Resume requires paused or live state; current state is ${current.phase}.`);
-    await this.transitionActiveSession("live", "Resume active session");
-    await this.openRequiredSessionSurfaces();
+    if (checkpoint && checkpoint.roomPath !== active.roomPath) throw new Error("Checkpoint belongs to a different session room. Recovery is blocked.");
+    const sourcePath = checkpoint?.sourcePath ?? `${active.roomPath}/${active.displayName} Table Log.md`;
+    const source = this.fileAt(sourcePath);
+    if (!source) throw new Error(`Resume review source is missing: ${sourcePath}`);
+    const sourceText = await this.app.vault.read(source);
+    const sourceHash = contentHash(sourceText);
+    const stale = checkpoint !== undefined && sourceHash !== checkpoint.sourceHash;
+    const binding = { scope: this.captureScope(active), headHash: state.state.headHash, source: { path: sourcePath, contentHash: sourceHash } };
+    this.openWorkflowModal(
+      `Resume ${active.displayName}`,
+      `${stale ? "Saved checkpoint is stale: its source changed since Pause. Review the current source below before resuming." : checkpoint ? "Saved operator checkpoint; source still matches Pause." : "No operator checkpoint was saved at Pause."} Session room: ${active.roomPath}. Pause event: ${pausedEvent?.id ?? "none"}. Resume never advances fictional time or resolves a pending action.`,
+      [
+        ...(checkpoint ? [
+          { id: "situation", label: "Saved situation (read only)", type: "textarea" as const, readOnly: true, value: checkpoint.situation },
+          { id: "openQuestions", label: "Saved open questions (read only)", type: "textarea" as const, readOnly: true, value: checkpoint.openQuestions }
+        ] : []),
+        { id: "source", label: "Current Table Log for review (read only)", description: `${sourcePath} · ${sourceHash}`, type: "textarea", readOnly: true, value: sourceText }
+      ],
+      current.phase === "live" ? "Reopen existing live session" : "Resume reviewed session",
+      async () => {
+        this.assertSessionTransitionBinding(binding);
+        if (current.phase === "paused") await this.transitionActiveSession("live", "Resume active session", binding);
+        else {
+          const latest = await this.currentLifecycleState();
+          const currentSource = this.fileAt(sourcePath);
+          if (!latest.ok || latest.state.headHash !== binding.headHash || !currentSource || contentHash(await this.app.vault.read(currentSource)) !== sourceHash) throw new Error("Session or source changed after review. Reopen Resume for a fresh review.");
+        }
+        this.assertSessionTransitionBinding(binding);
+        await this.openRequiredSessionSurfaces();
+      }
+    );
   }
 
   private async findContextManifest(active: { roomPath: string; displayName: string }, selectionReviewId: string): Promise<TFile> {
@@ -4439,7 +4553,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     }
   }
 
-  private async executeCandidateProposal(proposal: MutationProposal, beforeWrite?: () => void): Promise<void> {
+  private async executeCandidateProposal(proposal: MutationProposal, beforeWrite?: () => void, expectedTargets?: Readonly<Record<string, string | null>>): Promise<void> {
     const capture = async (path: string): Promise<ReturnType<typeof buildTargetBaseline>> => {
       const target = this.app.vault.getAbstractFileByPath(path);
       if (target instanceof TFolder) return buildTargetBaseline(path, "folder", null, null, null);
@@ -4451,6 +4565,10 @@ export default class VeiledChicagoControlPlane extends Plugin {
       Promise.all(proposal.operations.map((operation) => capture(operation.path))),
       Promise.all((proposal.evidenceSources ?? []).map((source) => capture(source.path)))
     ]);
+    for (const [path, hash] of Object.entries(expectedTargets ?? {})) {
+      const baseline = targetBaselines.find((entry) => entry.path === path);
+      if (!baseline || baseline.contentHash !== hash || baseline.kind !== (hash === null ? "missing" : "file")) throw new Error(`Target changed after workflow review: ${path}`);
+    }
     const reviewed: ReviewedMutationProposal = { ...proposal, targetBaselines, evidenceBaselines };
     validateReviewedProposal(reviewed);
     await this.executeReviewedProposal(reviewed, beforeWrite);
@@ -4532,7 +4650,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
     description: string,
     fields: readonly WorkflowField[],
     submitLabel: string,
-    onSubmit: (values: WorkflowValues, draft: CaptureDraft) => Promise<void | false> | void
+    onSubmit: (values: WorkflowValues, draft: CaptureDraft) => Promise<void | false> | void,
+    validateValues?: (values: WorkflowValues) => void
   ): void {
     if (this.openCaptureKinds.has(kind)) {
       new Notice("This capture form is already open. Finish or close it before opening another.");
@@ -4564,6 +4683,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         this.assertCaptureScope(draft);
         const fieldsBlocked = captureDraftFieldsBlock(draft, fields);
         if (fieldsBlocked) throw new Error(fieldsBlocked);
+        validateValues?.(values);
         draft = updateCaptureDraft(draft, values, true);
         this.settings.captureDrafts = storeCaptureDraft(readCaptureDrafts(this.settings.captureDrafts), draft);
         await this.saveSettings();
@@ -4648,7 +4768,10 @@ export default class VeiledChicagoControlPlane extends Plugin {
         beforeWrite?.();
         if (this.unloading) throw new Error("The plugin unloaded before all reviewed operations completed.");
         await this.ensureParentFolders(item.operation.path);
+        // Folder preparation can yield to a source edit after transaction preflight.
+        await this.assertEvidenceSourcesUnchanged(proposal);
         if (this.unloading) throw new Error("The plugin unloaded before the next reviewed operation.");
+        beforeWrite?.();
         if (item.mode === "create") {
           if (this.app.vault.getAbstractFileByPath(item.operation.path)) {
             throw new Error(`Reviewed create target changed after preflight: ${item.operation.path}`);

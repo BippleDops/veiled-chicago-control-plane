@@ -58,7 +58,7 @@ const session = { roomPath: "1-Campaign/Sessions/Session 10", displayName: "Sess
 let active = session;
 let failAfterEvidence = false;
 let mutationWrites = 0;
-let form: { submit: (values: WorkflowValues) => Promise<void>; hooks: WorkflowDraftHooks; dismiss: () => void };
+let form: { submit: (values: WorkflowValues) => Promise<void>; hooks: WorkflowDraftHooks; dismiss: () => void; fields: any[] };
 let review: { proposal: any; before: () => Promise<void>; after: () => Promise<void> } | undefined;
 function runtime(restart = false): any {
   const plugin = Object.assign(Object.create(methods), {
@@ -67,7 +67,7 @@ function runtime(restart = false): any {
     settingsSaveQueue: Promise.resolve(), openCaptureKinds: new Set(),
     activeSession: () => active, requireActiveSession: () => active,
     saveData: async (value: unknown) => writeFileSync(settingsPath, JSON.stringify(value)),
-    openWorkflowModal: (_heading: string, _description: string, _fields: unknown, _submitLabel: string, submit: typeof form.submit, hooks: WorkflowDraftHooks, dismiss: () => void) => { form = { submit, hooks, dismiss }; },
+    openWorkflowModal: (_heading: string, _description: string, fields: any[], _submitLabel: string, submit: typeof form.submit, hooks: WorkflowDraftHooks, dismiss: () => void) => { form = { submit, hooks, dismiss, fields }; },
     readOptionalLedger: async (path: string) => files.get(path) ?? null,
     fileAt: (path: string) => files.has(path) ? { path } : null,
     recordTransaction: async () => undefined,
@@ -85,7 +85,7 @@ function runtime(restart = false): any {
   return plugin;
 }
 const config = { title: "Capture table fact", description: "Fixture", evidenceType: "table-fact", authorityMode: "played-observation", runtimeOrigin: "control-plane:table-fact", payloadLabel: "Verbatim fact" };
-const values = { actor: "Fixture DM", audience: "dm", payload: "  Same event wording\n\twith exact whitespace.  " };
+const values = { actor: "Fixture DM", audience: "dm", payload: "  Same event wording\n\twith exact whitespace.  ", attendance: "none", participant: "", observationSource: "" };
 try {
   let plugin = runtime();
   plugin.openEvidenceCapture(config);
@@ -210,6 +210,55 @@ try {
   assert.equal(planLedgerAppend([first], altered, first.captureTimestamp).status, "conflict", "One occurrence cannot claim two different payloads");
   assert.throws(() => buildCaptureEvidenceMutation({ record: createEvidenceRecord({ ...first, captureTimestamp: new Date(Date.parse(first.captureTimestamp) + 1).toISOString() }), currentEvidenceJsonl: serializeLedgerRecord(first), currentReceiptJsonl: null, timestamp: first.captureTimestamp }), /different content/);
 
+  plugin = runtime();
+  plugin.openEvidenceCapture(config);
+  assert.ok(!form!.fields.some(({ id }) => id === "scope"), "Ruling-only fields do not clutter ordinary evidence");
+  const incompleteAttendance = { ...values, attendance: "present", participant: "", observationSource: "Fixture table log line" };
+  await form!.hooks.onChange(incompleteAttendance);
+  await assert.rejects(form!.submit(incompleteAttendance), /participant/);
+  assert.equal(form!.hooks.frozen(), false, "Invalid attendance stays editable before any attempted write");
+  const beforeAttendance = mutationWrites;
+  await form!.hooks.onDiscard();
+  form!.dismiss();
+  for (const attendance of ["present", "absent", "uncertain"]) {
+    plugin = runtime();
+    plugin.openEvidenceCapture(config);
+    const observation = { ...values, attendance, participant: "Synthetic participant", observationSource: "  Explicit fixture observer\nnot a character sheet.  " };
+    await form!.hooks.onChange(observation);
+    form!.dismiss();
+    plugin = runtime(true);
+    plugin.openEvidenceCapture(config);
+    assert.deepEqual(form!.hooks.recovery?.values, observation);
+    await form!.submit(observation);
+    const latest = parseLedgerJsonl(files.get(VAULT_PATHS.evidenceLedger)!).at(-1)!;
+    assert.equal(latest.recordKind, "evidence");
+    if (latest.recordKind !== "evidence") throw new Error("Missing attendance record");
+    assert.equal(latest.payloadVerbatim, values.payload);
+    assert.deepEqual(latest.context, { kind: "attendance", participant: observation.participant, status: attendance, observationSource: observation.observationSource });
+    assert.equal(latest.sessionOrConcern, session.displayName);
+    assert.equal(latest.reviewStatus, "pending");
+    const writes = mutationWrites;
+    await form!.submit(observation);
+    assert.equal(mutationWrites, writes);
+  }
+  assert.equal(mutationWrites - beforeAttendance, 6, "Three explicit attendance observations write only evidence and receipts");
+  plugin = runtime();
+  plugin.openEvidenceCapture({ ...config, evidenceType: "ruling", authorityMode: "dm-ruling", runtimeOrigin: "control-plane:ruling" });
+  assert.ok(form!.fields.some(({ id }) => id === "scope"));
+  assert.ok(!form!.fields.some(({ id }) => id === "attendance"));
+  const ruling = { actor: "Fixture DM", audience: "dm", payload: values.payload, scope: "This scene only", expiry: "When this scene ends", citedSource: "Uncited table ruling", laterReview: "needed" };
+  await form!.hooks.onChange(ruling);
+  failAfterEvidence = true;
+  await assert.rejects(form!.submit(ruling), /interruption/);
+  assert.equal(form!.hooks.frozen(), true);
+  await assert.rejects(form!.hooks.onChange({ ...ruling, scope: "All future sessions" }), /already been attempted/);
+  failAfterEvidence = false;
+  plugin = runtime(true);
+  plugin.openEvidenceCapture({ ...config, evidenceType: "ruling", authorityMode: "dm-ruling", runtimeOrigin: "control-plane:ruling" });
+  const rulingCount = parseLedgerJsonl(files.get(VAULT_PATHS.evidenceLedger)!).length;
+  await form!.submit(ruling);
+  assert.equal(parseLedgerJsonl(files.get(VAULT_PATHS.evidenceLedger)!).length, rulingCount, "Ruling retry repairs its receipt without broadening or duplicating the ruling");
+
   const globals = ["document", "window", "HTMLElement"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   try {
     Object.defineProperty(globalThis, "document", { configurable: true, value: { activeElement: null } });
@@ -241,6 +290,13 @@ try {
     assert.equal(blocked.contentEl.find("Recover unfinished capture").disabled, true);
     await blocked.submit();
     assert.equal(submits, 1);
+    const readOnlyField = { id: "source", label: "Current source", type: "textarea", readOnly: true, value: "<script>inert source</script>\nStill pending." };
+    const readOnly = new constructor({}, "Resume", "Fixture", [readOnlyField], "Resume", async () => {}, undefined, null);
+    readOnly.onOpen();
+    assert.equal(readOnly.controls.get("source").getAttr("readonly"), "");
+    assert.equal(readOnly.controls.get("source").value, readOnlyField.value);
+    readOnly.updateValue(readOnlyField, "Invented resolution");
+    assert.equal(readOnly.values.source, readOnlyField.value, "Read-only review context cannot accept edited form values");
   } finally {
     for (const [key, descriptor] of globals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
