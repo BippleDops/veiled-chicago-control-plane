@@ -251,17 +251,21 @@ export function buildEntityIndex(files: readonly CachedFrontmatterFile[]): reado
   );
 }
 
-function entitySearchText(entry: EntityIndexEntry): string {
-  return normalizeSearchText(
-    [
-      entry.title,
-      entry.basename,
-      ...entry.aliases,
-      ...entry.tags.flatMap((tag) => [tag, `#${tag}`]),
-      entry.status ?? "",
-      entry.path
-    ].join("\n")
-  );
+export interface EntityMatchReason {
+  readonly field: "title" | "filename" | "alias" | "tag" | "status" | "path";
+  readonly value: string;
+  readonly terms: readonly string[];
+}
+
+function entitySearchFields(entry: EntityIndexEntry): readonly Omit<EntityMatchReason, "terms">[] {
+  return [
+    { field: "title", value: entry.title },
+    { field: "filename", value: entry.basename },
+    ...entry.aliases.map((value) => ({ field: "alias" as const, value })),
+    ...entry.tags.map((tag) => ({ field: "tag" as const, value: `#${tag}` })),
+    ...(entry.status ? [{ field: "status" as const, value: entry.status }] : []),
+    { field: "path", value: entry.path }
+  ];
 }
 
 function queryTerms(query: string | undefined): readonly string[] {
@@ -276,8 +280,39 @@ function queryTerms(query: string | undefined): readonly string[] {
 
 function matchesQuery(entry: EntityIndexEntry, terms: readonly string[]): boolean {
   if (terms.length === 0) return true;
-  const searchText = entitySearchText(entry);
-  return terms.every((term) => searchText.includes(term));
+  const fields = entitySearchFields(entry).map(({ value }) => normalizeSearchText(value));
+  return terms.every((term) => fields.some((value) => value.includes(term)));
+}
+
+/** Match receipts use the same fields and normalization as filtering; bodies are never read. */
+export function entityMatchReasons(entry: EntityIndexEntry, query: string): readonly EntityMatchReason[] {
+  const terms = queryTerms(query);
+  return entitySearchFields(entry).flatMap(({ field, value }) => {
+    const matched = terms.filter((term) => normalizeSearchText(value).includes(term));
+    return matched.length ? [{ field, value, terms: matched }] : [];
+  });
+}
+
+/** Detect shared aliases before filters or the render cap can hide another owner. */
+export function entityAliasConflicts(
+  index: readonly EntityIndexEntry[], query: string
+): readonly { alias: string; paths: readonly string[] }[] {
+  const terms = queryTerms(query);
+  if (!terms.length) return [];
+  const phrase = ` ${normalizeSearchText(query).trim().replace(/\s+/gu, " ")} `;
+  const aliases = new Map<string, { alias: string; paths: Set<string> }>();
+  for (const entry of index) {
+    for (const alias of entry.aliases) {
+      const key = normalizeSearchText(alias);
+      if (!terms.every((term) => key.includes(term)) && !phrase.includes(` ${key} `)) continue;
+      const group = aliases.get(key) ?? { alias, paths: new Set<string>() };
+      group.paths.add(entry.path);
+      aliases.set(key, group);
+    }
+  }
+  return [...aliases.values()].filter(({ paths }) => paths.size > 1)
+    .map(({ alias, paths }) => ({ alias, paths: [...paths].sort(compareText) }))
+    .sort((left, right) => compareText(left.alias, right.alias));
 }
 
 function facetsFor(entries: readonly EntityIndexEntry[]): EntityFacets {

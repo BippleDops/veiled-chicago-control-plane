@@ -97,7 +97,7 @@ const contradictory = source({
 const longSource = source({
   sourceId: "long-note-evidence",
   path: "2-World/Chicago/Places/Long Archive Note.md",
-  content: `${"background ".repeat(900)}LONG-FACT-77 marks the recovered inventory seal.${" appendix".repeat(400)}`,
+  content: `${"background ".repeat(900)}\n\nLONG-FACT-77 marks the recovered inventory seal.\n\n${"appendix ".repeat(400)}`,
   audience: "both",
   authorityLayer: 4,
   lifecycle: "current",
@@ -189,6 +189,28 @@ assert.match(longPack.sources[0]?.excerpt.text ?? "", /LONG-FACT-77/);
 assert.equal(longPack.sources[0]?.excerpt.truncated, true);
 assert.ok(longPack.totalCharacters <= 600);
 
+const qualifiedText = "A witness claimed that the gate opened, but this remains unconfirmed and applies only before Session 8.";
+const qualified = source({ ...played, sourceId: "qualified-gate", content: `Context paragraph.\n\n${qualifiedText}\n\nOther material.`, claims: [] });
+const qualifiedPack = buildAiContextPack({ query: "gate", audience: "dm", allowedSourceIds: [qualified.sourceId], maximumCharacters: 150 }, [qualified]);
+assert.equal(qualifiedPack.sources[0]?.excerpt.text, qualifiedText, "Attribution, uncertainty and temporal qualification remain together");
+const qualifiedExcerpt = qualifiedPack.sources[0]!.excerpt;
+assert.equal(qualified.content.slice(qualifiedExcerpt.startOffset, qualifiedExcerpt.endOffset), qualifiedExcerpt.text);
+assert.equal(qualifiedExcerpt.truncated, true, "Other paragraphs remain explicitly outside this excerpt");
+for (const maximumCharacters of [1, 5, 25, qualifiedText.length - 1]) {
+  const limited = buildAiContextPack({ query: "gate", audience: "dm", allowedSourceIds: [qualified.sourceId], maximumCharacters }, [qualified]);
+  assert.deepEqual(limited.sources, [], "A too-small budget cannot turn an incomplete clause into supporting evidence");
+  assert.deepEqual(limited.excluded, [{ sourceId: qualified.sourceId, reason: "context-limit" }]);
+}
+const negated = source({ ...played, sourceId: "negated-gate", content: "Ada did not open the gate.", claims: [] });
+assert.equal(buildAiContextPack({ query: "gate", audience: "dm", allowedSourceIds: [negated.sourceId] }, [negated]).sources[0]?.excerpt.text, negated.content);
+const oversizedParagraph = source({ ...played, sourceId: "oversized-paragraph", content: `${"Unconfirmed attribution. ".repeat(200)}MATCH-QUALIFIER is still conditional.`, claims: [] });
+assert.deepEqual(buildAiContextPack({ query: "MATCH-QUALIFIER", audience: "dm", allowedSourceIds: [oversizedParagraph.sourceId] }, [oversizedParagraph]).sources, [], "A long unbroken paragraph remains unresolved within the per-excerpt bound");
+
+const sameOrigin = [played, ...[1, 2, 3].map((index) => source({ ...played, sourceId: `copy-${index}`, path: `2-World/Chicago/People/NPCs/copy-${index}.md`, authorityLayer: 4, claims: [] }))];
+const provenancePack = buildAiContextPack({ query: "brass key", audience: "dm", allowedSourceIds: sameOrigin.map(({ sourceId }) => sourceId) }, sameOrigin);
+assert.equal(provenancePack.sources.length, 4);
+assert.equal(new Set(provenancePack.sources.flatMap(({ evidenceIds }) => evidenceIds)).size, 1, "Copied summaries retain the supplied origin ID; four retrieved files are not four independent origins");
+
 const contradictionPack = buildAiContextPack(
   {
     query: "Where is Ada?",
@@ -276,6 +298,12 @@ const supportedRaw = {
   ]
 };
 const supportedCandidate = validateAiCandidate(supportedRaw, ordinaryPack, metadata);
+const copiedCandidate = validateAiCandidate({
+  ...supportedRaw,
+  claims: [{ ...supportedRaw.claims[0], citations: provenancePack.sources.map((entry) => citedExcerpt(entry, "VC-NPC-ADA carried the brass key")) }]
+}, provenancePack, metadata);
+assert.equal(copiedCandidate.sourceIds.length, 4);
+assert.deepEqual(copiedCandidate.evidenceIds, played.evidenceIds, "The candidate receipt already deduplicates the explicit origin across three copied summaries");
 assert.equal(supportedCandidate.status, "supported");
 assert.deepEqual(supportedCandidate.sourceIds, [played.sourceId]);
 assert.deepEqual(supportedCandidate.evidenceIds, ["vc4-evidence-played-ada"]);

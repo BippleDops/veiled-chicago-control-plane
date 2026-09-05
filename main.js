@@ -3084,17 +3084,15 @@ function buildEntityIndex(files) {
     (left, right) => compareText(left.title, right.title) || compareText(left.path, right.path)
   );
 }
-function entitySearchText(entry) {
-  return normalizeSearchText(
-    [
-      entry.title,
-      entry.basename,
-      ...entry.aliases,
-      ...entry.tags.flatMap((tag) => [tag, `#${tag}`]),
-      entry.status ?? "",
-      entry.path
-    ].join("\n")
-  );
+function entitySearchFields(entry) {
+  return [
+    { field: "title", value: entry.title },
+    { field: "filename", value: entry.basename },
+    ...entry.aliases.map((value) => ({ field: "alias", value })),
+    ...entry.tags.map((tag) => ({ field: "tag", value: `#${tag}` })),
+    ...entry.status ? [{ field: "status", value: entry.status }] : [],
+    { field: "path", value: entry.path }
+  ];
 }
 function queryTerms(query) {
   if (query === void 0) return [];
@@ -3104,8 +3102,31 @@ function queryTerms(query) {
 }
 function matchesQuery(entry, terms) {
   if (terms.length === 0) return true;
-  const searchText = entitySearchText(entry);
-  return terms.every((term) => searchText.includes(term));
+  const fields = entitySearchFields(entry).map(({ value }) => normalizeSearchText(value));
+  return terms.every((term) => fields.some((value) => value.includes(term)));
+}
+function entityMatchReasons(entry, query) {
+  const terms = queryTerms(query);
+  return entitySearchFields(entry).flatMap(({ field, value }) => {
+    const matched = terms.filter((term) => normalizeSearchText(value).includes(term));
+    return matched.length ? [{ field, value, terms: matched }] : [];
+  });
+}
+function entityAliasConflicts(index, query) {
+  const terms = queryTerms(query);
+  if (!terms.length) return [];
+  const phrase = ` ${normalizeSearchText(query).trim().replace(/\s+/gu, " ")} `;
+  const aliases = /* @__PURE__ */ new Map();
+  for (const entry of index) {
+    for (const alias of entry.aliases) {
+      const key = normalizeSearchText(alias);
+      if (!terms.every((term) => key.includes(term)) && !phrase.includes(` ${key} `)) continue;
+      const group = aliases.get(key) ?? { alias, paths: /* @__PURE__ */ new Set() };
+      group.paths.add(entry.path);
+      aliases.set(key, group);
+    }
+  }
+  return [...aliases.values()].filter(({ paths }) => paths.size > 1).map(({ alias, paths }) => ({ alias, paths: [...paths].sort(compareText) })).sort((left, right) => compareText(left.alias, right.alias));
 }
 function facetsFor(entries) {
   const typeCounts = new Map(ENTITY_TYPES.map((type) => [type, 0]));
@@ -7216,6 +7237,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
   entityQuery = "";
   entityType = "";
   entityStatus = "";
+  entitySelectedPath = null;
   renderGeneration = 0;
   closed = false;
   entitySearchTimer = null;
@@ -7355,6 +7377,16 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     if (announcement) this.announce(announcement);
   }
   async navigateTo(section) {
+    if (this.closed) return;
+    if (section === "entity-navigator" && this.plugin.settings.activeRoute === "world" && (this.entityQuery || this.entityType || this.entityStatus || this.entitySelectedPath)) {
+      await this.render();
+      if (!this.closed) {
+        const selected = `entity-${this.entitySelectedPath}`;
+        const visible = [...this.contentEl.querySelectorAll("[data-vc-focus]")].some((element) => element.dataset.vcFocus === selected);
+        this.restoreFocus(visible ? selected : "entity-search");
+      }
+      return;
+    }
     if (section === "command-search") {
       const active = document.activeElement;
       const opener = active instanceof HTMLElement && this.contentEl.contains(active) ? active : this.contentEl.querySelector('[data-vc-focus="command-search"]') ?? this.contentEl.querySelector(`#vc-control-route-heading-${this.instanceId}`);
@@ -7618,7 +7650,9 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     const target = [...this.contentEl.querySelectorAll("[data-vc-focus]")].find(
       (element) => element.dataset.vcFocus === key
     );
-    if (target) window.setTimeout(() => target.focus({ preventScroll: true }), 0);
+    if (target) window.setTimeout(() => {
+      if (!this.closed && target.isConnected) target.focus({ preventScroll: true });
+    }, 0);
   }
   addMetric(container, label, value) {
     const item = container.createDiv({ cls: "vc-control-metric" });
@@ -7794,6 +7828,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     statusSelect.setAttr("aria-controls", `${countId} ${resultsId}`);
     statusSelect.setAttr("aria-describedby", countId);
     const count = section.createEl("p", { cls: "vc-control-entity-count", attr: { id: countId } });
+    const ambiguity = section.createEl("div", { attr: { "aria-label": "Shared aliases" } });
     const results = section.createEl("ul", {
       cls: "vc-control-entity-results",
       attr: { id: resultsId, "aria-labelledby": headingId, "aria-describedby": countId }
@@ -7827,6 +7862,12 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
       count.setText(
         filtered.truncated ? `Showing ${filtered.shown} of ${filtered.total} matching entities (render cap ${filtered.limit}).` : `Showing ${filtered.shown} of ${filtered.total} matching entities.`
       );
+      ambiguity.empty();
+      for (const conflict of entityAliasConflicts(index, this.entityQuery)) {
+        ambiguity.createEl("p", {
+          text: `Shared alias \u201C${conflict.alias}\u201D names ${conflict.paths.length} different owners. Filters may hide some; use the full title or path to choose an owner.`
+        });
+      }
       results.empty();
       results.toggleClass("is-empty", filtered.items.length === 0);
       if (filtered.items.length === 0) {
@@ -7868,22 +7909,42 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     const titleId = `vc-control-entity-title-${token}`;
     const pathId = `vc-control-entity-path-${token}`;
     const badgesId = `vc-control-entity-badges-${token}`;
+    const matchId = `vc-control-entity-match-${token}`;
+    const selectedId = `vc-control-entity-selected-${token}`;
     const item = container.createEl("li");
     const button = item.createEl("button", { cls: "vc-control-entity-result" });
     button.type = "button";
     button.dataset.vcFocus = `entity-${entry.path}`;
     button.setAttr("aria-labelledby", titleId);
-    button.setAttr("aria-describedby", `${pathId} ${badgesId}`);
+    button.setAttr("aria-describedby", `${pathId} ${badgesId} ${matchId} ${selectedId}`);
     const copy = button.createSpan({ cls: "vc-control-entity-result-copy" });
     copy.createSpan({ cls: "vc-control-entity-result-title", text: entry.title, attr: { id: titleId } });
     copy.createSpan({ cls: "vc-control-entity-result-path", text: entry.path, attr: { id: pathId } });
+    const reasons = entityMatchReasons(entry, this.entityQuery);
+    copy.createEl("small", { text: reasons.map(({ field, value }) => `Matched ${field}: ${value}`).join(" \xB7 "), attr: { id: matchId } }).hidden = reasons.length === 0;
+    copy.createEl("small", { text: entry.path === this.entitySelectedPath ? "Last opened" : "", attr: { id: selectedId, "data-vc-entity-selection": "" } }).hidden = entry.path !== this.entitySelectedPath;
+    if (entry.path === this.entitySelectedPath) button.setAttr("aria-current", "true");
     const badges = button.createSpan({ cls: "vc-control-entity-badges", attr: { id: badgesId } });
     badges.createSpan({ cls: "vc-control-entity-badge", text: entry.type.toUpperCase() });
     if (entry.status) badges.createSpan({ cls: "vc-control-entity-badge", text: entry.status });
     if (entry.audience) badges.createSpan({ cls: "vc-control-entity-badge", text: `AUDIENCE ${entry.audience}` });
     badges.createSpan({ cls: "vc-control-entity-badge", text: `CANON ${entry.canonStatus ?? "unclassified"}` });
     badges.createSpan({ cls: "vc-control-entity-badge", text: `RETRIEVAL ${entry.retrievalScope ?? "unclassified"}` });
-    button.addEventListener("click", () => void this.plugin.openEntityPath(entry.path));
+    button.addEventListener("click", () => void this.openEntityResult(entry.path));
+  }
+  async openEntityResult(path) {
+    if (this.closed || !await this.plugin.openEntityPath(path) || this.closed) return;
+    this.entitySelectedPath = path;
+    for (const button of this.contentEl.querySelectorAll(".vc-control-entity-result")) {
+      const selected = button.dataset.vcFocus === `entity-${path}`;
+      if (selected) button.setAttr("aria-current", "true");
+      else button.removeAttribute("aria-current");
+      const marker = button.querySelector("[data-vc-entity-selection]");
+      if (marker) {
+        marker.setText(selected ? "Last opened" : "");
+        marker.hidden = !selected;
+      }
+    }
   }
   renderCapabilityInventory(container) {
     const section = container.createEl("section", {
@@ -8539,14 +8600,17 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     return this.entityIndex;
   }
   async openEntityPath(path) {
+    if (this.unloading) return false;
     if (!deriveEntityType(path)) {
       new import_obsidian3.Notice("Entity navigation blocked a path outside the compiled roots.", 7e3);
-      return;
+      return false;
     }
     try {
       await this.openFile(this.fileAt(path));
+      return !this.unloading;
     } catch (error) {
-      new import_obsidian3.Notice(error instanceof Error ? error.message : String(error), 7e3);
+      if (!this.unloading) new import_obsidian3.Notice(error instanceof Error ? error.message : String(error), 7e3);
+      return false;
     }
   }
   async openLookupGaps() {

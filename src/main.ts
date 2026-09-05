@@ -52,6 +52,8 @@ import {
   deriveEntityType,
   ENTITY_ROOT_REGISTRY,
   ENTITY_TYPES,
+  entityAliasConflicts,
+  entityMatchReasons,
   filterEntityIndex,
   type EntityIndexEntry,
   type EntityType
@@ -674,6 +676,7 @@ class ControlPlaneView extends ItemView {
   private entityQuery = "";
   private entityType: EntityType | "" = "";
   private entityStatus = "";
+  private entitySelectedPath: string | null = null;
   private renderGeneration = 0;
   private closed = false;
   private entitySearchTimer: number | null = null;
@@ -833,6 +836,17 @@ class ControlPlaneView extends ItemView {
   }
 
   async navigateTo(section?: string): Promise<void> {
+    if (this.closed) return;
+    if (section === "entity-navigator" && this.plugin.settings.activeRoute === "world" &&
+        (this.entityQuery || this.entityType || this.entityStatus || this.entitySelectedPath)) {
+      await this.render();
+      if (!this.closed) {
+        const selected = `entity-${this.entitySelectedPath}`;
+        const visible = [...this.contentEl.querySelectorAll<HTMLElement>("[data-vc-focus]")].some((element) => element.dataset.vcFocus === selected);
+        this.restoreFocus(visible ? selected : "entity-search");
+      }
+      return;
+    }
     if (section === "command-search") {
       const active = document.activeElement;
       const opener =
@@ -1125,7 +1139,9 @@ class ControlPlaneView extends ItemView {
     const target = [...this.contentEl.querySelectorAll<HTMLElement>("[data-vc-focus]")].find(
       (element) => element.dataset.vcFocus === key
     );
-    if (target) window.setTimeout(() => target.focus({ preventScroll: true }), 0);
+    if (target) window.setTimeout(() => {
+      if (!this.closed && target.isConnected) target.focus({ preventScroll: true });
+    }, 0);
   }
 
   private addMetric(container: HTMLElement, label: string, value: string): void {
@@ -1315,6 +1331,7 @@ class ControlPlaneView extends ItemView {
     statusSelect.setAttr("aria-describedby", countId);
 
     const count = section.createEl("p", { cls: "vc-control-entity-count", attr: { id: countId } });
+    const ambiguity = section.createEl("div", { attr: { "aria-label": "Shared aliases" } });
     const results = section.createEl("ul", {
       cls: "vc-control-entity-results",
       attr: { id: resultsId, "aria-labelledby": headingId, "aria-describedby": countId }
@@ -1352,6 +1369,12 @@ class ControlPlaneView extends ItemView {
           ? `Showing ${filtered.shown} of ${filtered.total} matching entities (render cap ${filtered.limit}).`
           : `Showing ${filtered.shown} of ${filtered.total} matching entities.`
       );
+      ambiguity.empty();
+      for (const conflict of entityAliasConflicts(index, this.entityQuery)) {
+        ambiguity.createEl("p", {
+          text: `Shared alias “${conflict.alias}” names ${conflict.paths.length} different owners. Filters may hide some; use the full title or path to choose an owner.`
+        });
+      }
       results.empty();
       results.toggleClass("is-empty", filtered.items.length === 0);
       if (filtered.items.length === 0) {
@@ -1394,22 +1417,43 @@ class ControlPlaneView extends ItemView {
     const titleId = `vc-control-entity-title-${token}`;
     const pathId = `vc-control-entity-path-${token}`;
     const badgesId = `vc-control-entity-badges-${token}`;
+    const matchId = `vc-control-entity-match-${token}`;
+    const selectedId = `vc-control-entity-selected-${token}`;
     const item = container.createEl("li");
     const button = item.createEl("button", { cls: "vc-control-entity-result" });
     button.type = "button";
     button.dataset.vcFocus = `entity-${entry.path}`;
     button.setAttr("aria-labelledby", titleId);
-    button.setAttr("aria-describedby", `${pathId} ${badgesId}`);
+    button.setAttr("aria-describedby", `${pathId} ${badgesId} ${matchId} ${selectedId}`);
     const copy = button.createSpan({ cls: "vc-control-entity-result-copy" });
     copy.createSpan({ cls: "vc-control-entity-result-title", text: entry.title, attr: { id: titleId } });
     copy.createSpan({ cls: "vc-control-entity-result-path", text: entry.path, attr: { id: pathId } });
+    const reasons = entityMatchReasons(entry, this.entityQuery);
+    copy.createEl("small", { text: reasons.map(({ field, value }) => `Matched ${field}: ${value}`).join(" · "), attr: { id: matchId } }).hidden = reasons.length === 0;
+    copy.createEl("small", { text: entry.path === this.entitySelectedPath ? "Last opened" : "", attr: { id: selectedId, "data-vc-entity-selection": "" } }).hidden = entry.path !== this.entitySelectedPath;
+    if (entry.path === this.entitySelectedPath) button.setAttr("aria-current", "true");
     const badges = button.createSpan({ cls: "vc-control-entity-badges", attr: { id: badgesId } });
     badges.createSpan({ cls: "vc-control-entity-badge", text: entry.type.toUpperCase() });
     if (entry.status) badges.createSpan({ cls: "vc-control-entity-badge", text: entry.status });
     if (entry.audience) badges.createSpan({ cls: "vc-control-entity-badge", text: `AUDIENCE ${entry.audience}` });
     badges.createSpan({ cls: "vc-control-entity-badge", text: `CANON ${entry.canonStatus ?? "unclassified"}` });
     badges.createSpan({ cls: "vc-control-entity-badge", text: `RETRIEVAL ${entry.retrievalScope ?? "unclassified"}` });
-    button.addEventListener("click", () => void this.plugin.openEntityPath(entry.path));
+    button.addEventListener("click", () => void this.openEntityResult(entry.path));
+  }
+
+  private async openEntityResult(path: string): Promise<void> {
+    if (this.closed || !await this.plugin.openEntityPath(path) || this.closed) return;
+    this.entitySelectedPath = path;
+    for (const button of this.contentEl.querySelectorAll<HTMLElement>(".vc-control-entity-result")) {
+      const selected = button.dataset.vcFocus === `entity-${path}`;
+      if (selected) button.setAttr("aria-current", "true");
+      else button.removeAttribute("aria-current");
+      const marker = button.querySelector<HTMLElement>("[data-vc-entity-selection]");
+      if (marker) {
+        marker.setText(selected ? "Last opened" : "");
+        marker.hidden = !selected;
+      }
+    }
   }
 
   private renderCapabilityInventory(container: HTMLElement): void {
@@ -2234,15 +2278,18 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return this.entityIndex;
   }
 
-  async openEntityPath(path: string): Promise<void> {
+  async openEntityPath(path: string): Promise<boolean> {
+    if (this.unloading) return false;
     if (!deriveEntityType(path)) {
       new Notice("Entity navigation blocked a path outside the compiled roots.", 7000);
-      return;
+      return false;
     }
     try {
       await this.openFile(this.fileAt(path));
+      return !this.unloading;
     } catch (error) {
-      new Notice(error instanceof Error ? error.message : String(error), 7000);
+      if (!this.unloading) new Notice(error instanceof Error ? error.message : String(error), 7000);
+      return false;
     }
   }
 

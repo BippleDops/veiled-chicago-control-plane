@@ -570,7 +570,7 @@ function sourceRelevance(source: AiSource, query: string): number {
   return score;
 }
 
-function contextExcerpt(source: AiSource, query: string, maximum: number): AiContextExcerpt {
+function contextExcerpt(source: AiSource, query: string, maximum: number): AiContextExcerpt | null {
   const lowerContent = source.content.toLocaleLowerCase("en-US");
   const lowerQuery = query.toLocaleLowerCase("en-US");
   let matchIndex = lowerContent.indexOf(lowerQuery);
@@ -580,10 +580,19 @@ function contextExcerpt(source: AiSource, query: string, maximum: number): AiCon
       .filter((index) => index >= 0)
       .sort((left, right) => left - right)[0] ?? 0;
   }
-  const half = Math.floor(maximum / 2);
-  let startOffset = Math.max(0, matchIndex - half);
-  let endOffset = Math.min(source.content.length, startOffset + maximum);
-  if (endOffset - startOffset < maximum) startOffset = Math.max(0, endOffset - maximum);
+  // A clipped clause can lose its negation, attribution, or temporal qualifier.
+  // Keep the complete paragraph containing the match, or omit it within this budget.
+  let startOffset = 0;
+  let endOffset = source.content.length;
+  for (const separator of source.content.matchAll(/\r?\n[\t ]*\r?\n/gu)) {
+    if (separator.index! + separator[0].length <= matchIndex) {
+      startOffset = separator.index! + separator[0].length;
+    } else {
+      endOffset = separator.index!;
+      break;
+    }
+  }
+  if (endOffset - startOffset > maximum) return null;
   return {
     text: source.content.slice(startOffset, endOffset),
     startOffset,
@@ -678,6 +687,10 @@ export function buildAiContextPack(request: AiContextPackRequest, sourceInputs: 
       query,
       Math.min(AI_WORKBENCH_LIMITS.maximumExcerptCharacters, remainingCharacters)
     );
+    if (excerpt === null) {
+      excluded.push({ sourceId: source.sourceId, reason: "context-limit" });
+      continue;
+    }
     remainingCharacters -= excerpt.text.length;
     selected.push({
       sourceId: source.sourceId,

@@ -5,6 +5,8 @@ import {
   deriveEntityType,
   ENTITY_RESULT_LIMIT,
   ENTITY_ROOT_REGISTRY,
+  entityAliasConflicts,
+  entityMatchReasons,
   filterEntityIndex,
   type CachedFrontmatterFile
 } from "../src/entity-navigator";
@@ -111,6 +113,25 @@ assert.equal(ada.status, "Active");
 assert.equal(ada.audience, "dm, players");
 assert.equal(ada.canonStatus, "canonical");
 assert.equal(ada.retrievalScope, "live");
+assert.deepEqual(entityMatchReasons(ada, "needle"), [
+  { field: "alias", value: "The Needle", terms: ["needle"] }
+]);
+assert.deepEqual(entityMatchReasons(ada, "archivist active").map(({ field, terms }) => [field, terms]), [
+  ["title", ["archivist"]], ["alias", ["archivist"]], ["tag", ["active"]], ["status", ["active"]]
+]);
+assert.deepEqual(entityMatchReasons(ada, "body-only secret"), [], "No body passage or relevance explanation may be invented");
+const sharedAliases = buildEntityIndex([
+  bodyTrap,
+  { path: `${MANAGED_NOTE_ROOTS.npc}/another-owner.md`, basename: "another-owner", frontmatter: { aliases: ["Ｔｈｅ Ｎｅｅｄｌｅ", "THE NEEDLE"], char_status: "Retired" } }
+]);
+const conflicts = entityAliasConflicts(sharedAliases, "the needle");
+assert.equal(conflicts.length, 1);
+assert.deepEqual(conflicts[0]?.paths, [`${MANAGED_NOTE_ROOTS.npc}/ada-ward.md`, `${MANAGED_NOTE_ROOTS.npc}/another-owner.md`]);
+assert.equal(filterEntityIndex(sharedAliases, { query: "the needle", statuses: ["Active"], limit: 1 }).total, 1);
+assert.equal(conflicts[0]?.paths.length, 2, "A status filter and render cap do not remove the other alias owner from the ambiguity receipt");
+assert.equal(entityAliasConflicts(sharedAliases, "the needle active")[0]?.paths.length, 2, "Additional query terms cannot erase the shared full alias");
+assert.deepEqual(entityAliasConflicts(sharedAliases, "Archivist Prime"), []);
+assert.deepEqual(entityAliasConflicts(sharedAliases, ""), []);
 
 const warehouse = index.find((entry) => entry.path.endsWith("/lakefront-warehouse.md"));
 assert.ok(warehouse);

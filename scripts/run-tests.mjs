@@ -16,6 +16,7 @@ const testEntries = [
   "tests/operating.test.ts",
   "tests/navigation.test.ts",
   "tests/entity-navigator.test.ts",
+  "tests/retrieval-runtime.test.ts",
   "tests/ui-contract.test.ts",
   "tests/web-viewer.test.ts",
   "tests/style-contract.test.ts",
