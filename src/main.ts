@@ -674,6 +674,7 @@ class ControlPlaneView extends ItemView {
   private entityType: EntityType | "" = "";
   private entityStatus = "";
   private renderGeneration = 0;
+  private closed = false;
   private entitySearchTimer: number | null = null;
   private contextResizeObserver: ResizeObserver | null = null;
   private readonly handleKeydown = (event: KeyboardEvent): void => {
@@ -729,13 +730,17 @@ class ControlPlaneView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.closed = false;
     this.contentEl.addEventListener("keydown", this.handleKeydown);
     await this.render();
+    if (this.closed) return;
     this.contextResizeObserver = new ResizeObserver(() => this.reconcileContextPresentation());
     this.contextResizeObserver.observe(this.contentEl);
   }
 
   async onClose(): Promise<void> {
+    this.closed = true;
+    ++this.renderGeneration;
     this.contentEl.removeEventListener("keydown", this.handleKeydown);
     if (this.entitySearchTimer !== null) window.clearTimeout(this.entitySearchTimer);
     this.entitySearchTimer = null;
@@ -744,6 +749,7 @@ class ControlPlaneView extends ItemView {
   }
 
   async render(announcement?: string): Promise<void> {
+    if (this.closed) return;
     if (this.entitySearchTimer !== null) window.clearTimeout(this.entitySearchTimer);
     this.entitySearchTimer = null;
     const generation = ++this.renderGeneration;
@@ -1835,6 +1841,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   private readonly pendingConfirmationModals = new Set<ConfirmActionModal>();
   private readonly pendingWorkflowModals = new Set<WorkflowFormModal>();
   private readonly pendingProposalModals = new Set<ProposalReviewModal>();
+  private readonly pendingPlayerPreviewModals = new Set<PlayerPreviewModal>();
   private readonly pendingCommandSearchModals = new Set<ControlActionSearchModal>();
   private readonly pendingSessionRoomModals = new Set<SessionRoomSuggestModal>();
   private modalChainOpener: HTMLElement | null = null;
@@ -1861,7 +1868,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
       isCancelled: () => this.unloading
     });
     await this.loadSettings();
+    if (this.unloading) return;
     await this.recoverActiveSessionRegistry();
+    if (this.unloading) return;
     this.registerView(VIEW_TYPE, (leaf) => new ControlPlaneView(leaf, this));
     this.addRibbonIcon("radar", "Open Veiled Chicago Control Plane", () => void this.activateView());
     this.addSettingTab(new ControlPlaneSettingTab(this.app, this));
@@ -1953,6 +1962,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
     this.pendingWorkflowModals.clear();
     for (const modal of this.pendingProposalModals) modal.close();
     this.pendingProposalModals.clear();
+    for (const modal of this.pendingPlayerPreviewModals) modal.close();
+    this.pendingPlayerPreviewModals.clear();
     for (const modal of this.pendingCommandSearchModals) modal.close();
     this.pendingCommandSearchModals.clear();
     for (const modal of this.pendingSessionRoomModals) modal.close();
@@ -2069,8 +2080,12 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
+    if (this.unloading) return;
     const snapshot = structuredClone(this.settings);
-    const saved = this.settingsSaveQueue.then(() => this.saveData(snapshot));
+    // Recheck inside the queue: an older instance must not overwrite replacement settings.
+    const saved = this.settingsSaveQueue.then(() => {
+      if (!this.unloading) return this.saveData(snapshot);
+    });
     this.settingsSaveQueue = saved.catch(() => undefined);
     await saved;
   }
@@ -2083,6 +2098,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   async activateView(section?: string): Promise<void> {
+    if (this.unloading) return;
     let leaf: WorkspaceLeaf;
     if (this.activationPromise) {
       leaf = await this.activationPromise;
@@ -2095,7 +2111,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         if (this.activationPromise === activation) this.activationPromise = null;
       }
     }
-    if (section && leaf.view instanceof ControlPlaneView) await leaf.view.navigateTo(section);
+    if (!this.unloading && section && leaf.view instanceof ControlPlaneView) await leaf.view.navigateTo(section);
   }
 
   private async activateControlPlaneLeaf(): Promise<WorkspaceLeaf> {
@@ -2103,7 +2119,13 @@ export default class VeiledChicagoControlPlane extends Plugin {
     if (!leaf) {
       leaf = this.app.workspace.getLeaf("tab");
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
+      if (this.unloading) {
+        // Only remove the tab we created while it still belongs to this view.
+        if (leaf.getViewState().type === VIEW_TYPE) leaf.detach();
+        return leaf;
+      }
     }
+    if (this.unloading) return leaf;
     await this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
@@ -2122,7 +2144,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   async refreshViews(announcement?: string): Promise<void> {
+    if (this.unloading) return;
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (this.unloading) return;
       const view = leaf.view;
       if (view instanceof ControlPlaneView) await view.render(announcement);
     }
@@ -2141,6 +2165,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   openCommandSearch(opener: HTMLElement | null, announce: (message: string) => void): void {
+    if (this.unloading) return;
     let modal: ControlActionSearchModal;
     modal = new ControlActionSearchModal(this.app, {
       actions: CONTROL_ACTIONS,
@@ -2236,6 +2261,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private announceToViews(message: string): void {
+    if (this.unloading) return;
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof ControlPlaneView) leaf.view.announce(message);
     }
@@ -2470,6 +2496,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   async executeAction(actionId: string, source: ActionSource): Promise<void> {
+    if (this.unloading) return;
     const action = ACTION_BY_ID.get(actionId);
     if (!action) {
       new Notice(`Veiled Chicago Control Plane: unknown action '${actionId || "(empty)"}'.`);
@@ -2526,24 +2553,30 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private async performAndRecordAction(action: ControlAction): Promise<void> {
+    if (this.unloading) return;
     try {
       await this.performAction(action);
+      if (this.unloading) return;
       const success =
         action.kind !== "script" ||
         this.settings.recentRuns.find((record) => record.actionId === action.id)?.ok === true;
       await this.tryRecordRecentAction(action.id, success);
+      if (this.unloading) return;
       const outcome = success ? successfulActionReceipt(action).announcement : "attention required";
       this.announceToViews(`${action.title}: ${outcome}.`);
     } catch (error) {
+      if (this.unloading) return;
       await this.tryRecordRecentAction(action.id, false);
       this.reportActionError(action.title, error);
     }
   }
 
   private async tryRecordRecentAction(actionId: string, success: boolean): Promise<void> {
+    if (this.unloading) return;
     try {
       await this.recordRecentAction(actionId, success);
     } catch (error) {
+      if (this.unloading) return;
       new Notice(
         `Activity receipt could not be saved: ${error instanceof Error ? error.message : String(error)}`,
         10000
@@ -2565,6 +2598,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private reportActionError(title: string, error: unknown): void {
+    if (this.unloading) return;
     const message = error instanceof Error ? error.message : String(error);
     new Notice(`${title}: ${message}`, 12000);
     this.announceToViews(`${title} failed. ${message}`);
@@ -2604,6 +2638,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private async openFile(file: TFile | null, preserveWorkspace = false): Promise<void> {
+    if (this.unloading) return;
     if (!file) {
       throw new Error("The requested campaign note could not be resolved.");
     }
@@ -2619,6 +2654,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     }
     const leaf = this.app.workspace.getLeaf(preserveWorkspace || this.settings.openNotesInNewTab ? "tab" : false);
     await leaf.openFile(file, { active: true });
+    if (this.unloading) return;
     await this.app.workspace.revealLeaf(leaf);
   }
 
@@ -3599,6 +3635,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
 
   private async recoverActiveSessionRegistry(): Promise<void> {
     const lifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    if (this.unloading) return;
     if (!lifecycleJsonl) return;
     const parsed = recoverLifecycleFromJsonl(lifecycleJsonl);
     if (!parsed.ok) {
@@ -4446,7 +4483,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
 
   private async openPlayerPreview(source: TFile, receipt: PlayerExportReceipt): Promise<void> {
     const text = await this.readPlayerPreview(receipt);
-    new PlayerPreviewModal(this.app, receipt.public_title, receipt.recipient_context, text, async () => {
+    if (this.unloading) return;
+    const modal = new PlayerPreviewModal(this.app, receipt.public_title, receipt.recipient_context, text, async () => {
       try {
         const fresh = await this.runPlayerExport(source);
         if (fresh.rendered_sha256 !== receipt.rendered_sha256) throw new Error("Preview changed");
@@ -4455,14 +4493,18 @@ export default class VeiledChicagoControlPlane extends Plugin {
         // Exporter errors can contain private source paths; keep them off the recipient surface.
         throw new Error("Release recheck failed or this preview changed. Close it and generate a fresh preview from the operator workflow.");
       }
-    }).open();
+    }, () => this.pendingPlayerPreviewModals.delete(modal));
+    this.pendingPlayerPreviewModals.add(modal);
+    modal.open();
   }
 
   private async runPlayerExport(source: TFile): Promise<PlayerExportReceipt> {
+    if (this.unloading) throw new Error("The plugin unloaded before player export started.");
     if (!(this.app.vault.adapter instanceof FileSystemAdapter)) throw new Error("Player export requires a local filesystem adapter.");
     const adapter = this.app.vault.adapter;
     const root = adapter.getBasePath();
     const sourceHash = contentHash(await this.app.vault.read(source));
+    if (this.unloading) throw new Error("The plugin unloaded before player export started.");
     const filename = `handout-${sourceHash.slice(0, 12)}-player-preview.md`;
     const outputPath = `${PLAYER_EXPORT_ROOT}/${filename}`;
     const receiptPath = `${outputPath}.receipt.json`;
@@ -4543,6 +4585,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private async executeLedgerMutationPlan(plan: LedgerMutationPlan, label: string, beforeWrite?: () => void): Promise<void> {
+    if (this.unloading) return;
     beforeWrite?.();
     if (plan.status === "duplicate") {
       new Notice(`${label}: duplicate or already-recorded conflict; no write was made.`, 7000);
@@ -4551,6 +4594,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     }
     if (!plan.proposal) throw new Error(`${label} did not compile a reviewed append proposal.`);
     await this.executeCandidateProposal(plan.proposal, beforeWrite);
+    if (this.unloading) return;
     if (plan.status === "conflict") {
       new Notice(`${label}: conflict recorded and downstream authority remains blocked.`, 10000);
       this.announceToViews(`${label}: conflict recorded; no canon unlock occurred.`);
@@ -4576,6 +4620,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     const reviewed: ReviewedMutationProposal = { ...proposal, targetBaselines, evidenceBaselines };
     validateReviewedProposal(reviewed);
     await this.executeReviewedProposal(reviewed, beforeWrite);
+    if (this.unloading) throw new Error("The plugin unloaded before workflow completion.");
   }
 
   private requireActiveSession(): { roomPath: string; displayName: string } {
@@ -4585,6 +4630,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private reviewProposal(proposal: MutationProposal, beforeExecute?: () => Promise<void>, afterExecute?: () => Promise<void>): void {
+    if (this.unloading) return;
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: ProposalReviewModal;
     modal = new ProposalReviewModal(
@@ -4593,6 +4639,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       async (reviewed) => {
         await beforeExecute?.();
         await this.executeReviewedProposal(reviewed);
+        if (this.unloading) return;
         await afterExecute?.();
       },
       () => this.pendingProposalModals.delete(modal),
@@ -4609,6 +4656,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private assertCaptureScope(draft: CaptureDraft): void {
+    if (this.unloading) throw new Error("The plugin unloaded; reopen the capture after enabling it.");
     const scope = this.captureScope(draft.kind === "quick" ? null : this.activeSession());
     const blocked = captureDraftBlock(draft, scope);
     if (blocked) throw new Error(blocked);
@@ -4709,6 +4757,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     onDismiss?: () => void,
     errorNoticeMessage?: string
   ): void {
+    if (this.unloading) return;
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: WorkflowFormModal;
     modal = new WorkflowFormModal(
@@ -4718,6 +4767,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       fields,
       submitLabel,
       async (values) => {
+        if (this.unloading) return;
         const priorOpener = this.modalChainOpener;
         this.modalChainOpener = focusOpener;
         try {
@@ -4801,6 +4851,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         let expected: string | null = null;
         let baselineMatched = false;
         await this.app.vault.process(appendTarget, (current) => {
+          if (this.unloading) return current;
           if (contentHash(current) !== item.baseline.contentHash) return current;
           baselineMatched = true;
           before = current;
@@ -4817,6 +4868,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       }
       if (this.unloading) throw new Error("The plugin unloaded before the transaction receipt was recorded.");
       await this.recordTransaction(proposal, true);
+      if (this.unloading) return;
       new Notice(`${proposal.title}: applied ${plan.length} reviewed operation(s).`, 7000);
       this.announceToViews(
         `${proposal.title}: applied ${plan.length} reviewed operation(s); transaction ${proposal.id} recorded.`
@@ -4866,6 +4918,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     const segments = normalizeVaultPath(filePath).split("/").slice(0, -1);
     let current = "";
     for (const segment of segments) {
+      if (this.unloading) throw new Error("The plugin unloaded during folder preparation.");
       current = current ? `${current}/${segment}` : segment;
       const existing = this.app.vault.getAbstractFileByPath(current);
       if (existing instanceof TFile) throw new Error(`A file blocks required folder: ${current}`);
@@ -4970,6 +5023,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       };
       this.settings.recentRuns = [record, ...this.settings.recentRuns.filter((run) => run.actionId !== action.id)].slice(0, 8);
       await this.saveSettings();
+      if (this.unloading) return;
       new Notice(`${action.title}: ${payload.ok ? "PASS" : "attention required"}.`, payload.ok ? 4000 : 10000);
     } catch (error) {
       if (this.unloading) return;
@@ -4986,6 +5040,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         ...this.settings.recentRuns.filter((run) => run.actionId !== action.id)
       ].slice(0, 8);
       await this.saveSettings();
+      if (this.unloading) return;
       new Notice(`${action.title} failed: ${message}`, 12000);
     } finally {
       this.runningActions.delete(action.id);
@@ -4994,6 +5049,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private invokeControlWrapper(scriptId: string): Promise<ControlResult> {
+    if (this.unloading) return Promise.reject(new Error("The plugin unloaded before the action started."));
     const adapter = this.app.vault.adapter;
     if (!(adapter instanceof FileSystemAdapter)) return Promise.reject(new Error("Local filesystem access is unavailable."));
     const root = adapter.getBasePath();
@@ -5209,8 +5265,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private async updateStatusButton(): Promise<void> {
-    if (!this.statusButton) return;
+    if (this.unloading || !this.statusButton) return;
     const live = await this.readLiveState();
+    if (this.unloading) return;
     const sessionMatch = live.latestLabel.match(/(?:session|s)\s*0?(\d+)/i);
     const session = sessionMatch?.[1] ? `S${sessionMatch[1].padStart(2, "0")}` : "S?";
     this.statusButton.setText(`VC / ${session} / ${live.deploymentMode}`);

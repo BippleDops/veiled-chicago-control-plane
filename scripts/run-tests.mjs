@@ -22,6 +22,7 @@ const testEntries = [
   "tests/process-env.test.ts",
   "tests/player-handoff-runtime.test.ts",
   "tests/modal-focus.test.ts",
+  "tests/plugin-unload.test.ts",
   "tests/session-workflow-runtime.test.ts"
 ];
 

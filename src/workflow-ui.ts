@@ -59,7 +59,8 @@ export class PlayerPreviewModal extends Modal {
     private readonly publicTitle: string,
     private readonly recipientContext: string,
     private readonly text: string,
-    private readonly recheckText: () => Promise<string>
+    private readonly recheckText: () => Promise<string>,
+    private readonly onDismiss: () => void = () => undefined
   ) {
     super(app);
     registerModalFocusTrap(this);
@@ -104,6 +105,7 @@ export class PlayerPreviewModal extends Modal {
         const text = await this.recheckText();
         if (this.closed) return;
         await navigator.clipboard.writeText(text);
+        if (this.closed) return;
         status.setText("Reviewed player text copied. Nothing was sent.");
       } catch {
         if (!this.closed) status.setText("Copy blocked. Close this preview and check the operator workflow before generating a fresh preview.");
@@ -125,6 +127,7 @@ export class PlayerPreviewModal extends Modal {
 
   onClose(): void {
     this.closed = true;
+    this.onDismiss?.();
     this.contentEl.empty();
     restoreDurableFocus(this.opener, this.opener?.dataset.vcFocus ?? null, this.modalEl);
   }
@@ -150,6 +153,7 @@ function restoreDurableFocus(
 }
 
 export class WorkflowFormModal extends Modal {
+  private closed = false;
   private readonly opener: HTMLElement | null;
   private readonly openerFocusKey: string | null;
   private values: WorkflowValues = {};
@@ -187,6 +191,7 @@ export class WorkflowFormModal extends Modal {
   }
 
   onOpen(): void {
+    if (this.closed) return;
     this.contentEl.empty();
     this.controls.clear();
     this.modalEl.addClass("vc-control-workflow-modal");
@@ -226,10 +231,12 @@ export class WorkflowFormModal extends Modal {
         discard.disabled = true;
         try {
           await this.draft!.onDiscard();
+          if (this.closed) return;
           this.recoveryPending = false;
           this.values = Object.fromEntries(this.fields.map((field) => [field.id, field.value ?? (field.type === "toggle" ? false : "")]));
           this.onOpen();
         } catch (error) {
+          if (this.closed) return;
           this.showError(error instanceof Error ? error.message : String(error));
           discard.disabled = false;
         }
@@ -299,10 +306,13 @@ export class WorkflowFormModal extends Modal {
     this.submitButton.type = "button";
     this.submitButton.addEventListener("click", () => void this.submit());
     this.refreshDraftState();
-    window.setTimeout(() => this.modalEl.querySelector<HTMLElement>(this.recoveryPending ? "button:not([disabled])" : "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])")?.focus(), 0);
+    window.setTimeout(() => {
+      if (!this.closed) this.modalEl.querySelector<HTMLElement>(this.recoveryPending ? "button:not([disabled])" : "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])")?.focus();
+    }, 0);
   }
 
   onClose(): void {
+    this.closed = true;
     const opener = this.opener;
     const focusKey = this.openerFocusKey;
     this.onDismiss();
@@ -310,12 +320,14 @@ export class WorkflowFormModal extends Modal {
     this.errorEl = null;
     this.errorId = "";
     this.submitButton = null;
+    this.draftStatus = null;
+    this.discardButton = null;
     this.contentEl.empty();
     restoreDurableFocus(opener, focusKey, this.modalEl);
   }
 
   private async submit(): Promise<void> {
-    if (this.submitting || this.recoveryPending) return;
+    if (this.closed || this.submitting || this.recoveryPending) return;
     const missing = this.fields.filter((field) => this.isMissing(field));
     if (missing.length > 0) {
       const message = `Required: ${missing.map((field) => field.label).join(", ")}.`;
@@ -330,8 +342,10 @@ export class WorkflowFormModal extends Modal {
     this.refreshDraftState();
     try {
       await this.onSubmit({ ...this.values });
+      if (this.closed) return;
       this.close();
     } catch (error) {
+      if (this.closed) return;
       const message = error instanceof Error ? error.message : String(error);
       this.showError(message);
       if (this.errorEl?.isConnected) {
@@ -353,6 +367,7 @@ export class WorkflowFormModal extends Modal {
   }
 
   private updateValue(field: WorkflowField, value: string | boolean): void {
+    if (this.closed) return;
     if ((field.type === "text" || field.type === "textarea") && field.readOnly) return;
     if (this.recoveryPending || this.draft?.frozen()) return;
     this.values[field.id] = value;
@@ -360,8 +375,10 @@ export class WorkflowFormModal extends Modal {
     if (this.draft) {
       this.draftStatus?.setText("Saving local unfinished capture…");
       void this.draft.onChange({ ...this.values }).then(() => {
+        if (this.closed) return;
         this.draftStatus?.setText("Unfinished capture saved locally. Close keeps it; reopening requires explicit recovery.");
       }).catch((error: unknown) => {
+        if (this.closed) return;
         const message = `Draft was not saved: ${error instanceof Error ? error.message : String(error)}`;
         this.showError(message);
         new Notice(message, 10000);
@@ -531,7 +548,7 @@ export class ProposalReviewModal extends Modal {
     execute.setAttr("aria-busy", "true");
     execute.setAttr("aria-describedby", errorId);
     execute.addEventListener("click", () => void this.execute(execute));
-    window.setTimeout(() => cancel.focus(), 0);
+    window.setTimeout(() => { if (!this.closed) cancel.focus(); }, 0);
     void this.captureBaselines(execute);
   }
 
@@ -549,7 +566,7 @@ export class ProposalReviewModal extends Modal {
   }
 
   private async execute(button: HTMLButtonElement): Promise<void> {
-    if (this.submitted) return;
+    if (this.closed || this.submitted) return;
     this.submitted = true;
     button.disabled = true;
     try {
@@ -557,8 +574,10 @@ export class ProposalReviewModal extends Modal {
       const reviewed = JSON.parse(this.previewSnapshot) as ReviewedMutationProposal;
       validateReviewedProposal(reviewed);
       await this.onExecute(reviewed);
+      if (this.closed) return;
       this.close();
     } catch (error) {
+      if (this.closed) return;
       this.submitted = false;
       button.disabled = false;
       const message = error instanceof Error ? error.message : String(error);

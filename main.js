@@ -6283,12 +6283,13 @@ validateTableActionDefinitions();
 // src/workflow-ui.ts
 var import_obsidian2 = require("obsidian");
 var PlayerPreviewModal = class extends import_obsidian2.Modal {
-  constructor(app, publicTitle, recipientContext, text, recheckText) {
+  constructor(app, publicTitle, recipientContext, text, recheckText, onDismiss = () => void 0) {
     super(app);
     this.publicTitle = publicTitle;
     this.recipientContext = recipientContext;
     this.text = text;
     this.recheckText = recheckText;
+    this.onDismiss = onDismiss;
     registerModalFocusTrap(this);
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
@@ -6331,6 +6332,7 @@ var PlayerPreviewModal = class extends import_obsidian2.Modal {
         const text = await this.recheckText();
         if (this.closed) return;
         await navigator.clipboard.writeText(text);
+        if (this.closed) return;
         status.setText("Reviewed player text copied. Nothing was sent.");
       } catch {
         if (!this.closed) status.setText("Copy blocked. Close this preview and check the operator workflow before generating a fresh preview.");
@@ -6353,6 +6355,7 @@ var PlayerPreviewModal = class extends import_obsidian2.Modal {
   }
   onClose() {
     this.closed = true;
+    this.onDismiss?.();
     this.contentEl.empty();
     restoreDurableFocus(this.opener, this.opener?.dataset.vcFocus ?? null, this.modalEl);
   }
@@ -6386,6 +6389,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.recoveryPending = draft?.recovery !== void 0;
     for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
   }
+  closed = false;
   opener;
   openerFocusKey;
   values = {};
@@ -6398,6 +6402,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
   draftStatus = null;
   discardButton = null;
   onOpen() {
+    if (this.closed) return;
     this.contentEl.empty();
     this.controls.clear();
     this.modalEl.addClass("vc-control-workflow-modal");
@@ -6436,10 +6441,12 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
         discard.disabled = true;
         try {
           await this.draft.onDiscard();
+          if (this.closed) return;
           this.recoveryPending = false;
           this.values = Object.fromEntries(this.fields.map((field) => [field.id, field.value ?? (field.type === "toggle" ? false : "")]));
           this.onOpen();
         } catch (error) {
+          if (this.closed) return;
           this.showError(error instanceof Error ? error.message : String(error));
           discard.disabled = false;
         }
@@ -6507,9 +6514,12 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.submitButton.type = "button";
     this.submitButton.addEventListener("click", () => void this.submit());
     this.refreshDraftState();
-    window.setTimeout(() => this.modalEl.querySelector(this.recoveryPending ? "button:not([disabled])" : "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])")?.focus(), 0);
+    window.setTimeout(() => {
+      if (!this.closed) this.modalEl.querySelector(this.recoveryPending ? "button:not([disabled])" : "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])")?.focus();
+    }, 0);
   }
   onClose() {
+    this.closed = true;
     const opener = this.opener;
     const focusKey = this.openerFocusKey;
     this.onDismiss();
@@ -6517,11 +6527,13 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.errorEl = null;
     this.errorId = "";
     this.submitButton = null;
+    this.draftStatus = null;
+    this.discardButton = null;
     this.contentEl.empty();
     restoreDurableFocus(opener, focusKey, this.modalEl);
   }
   async submit() {
-    if (this.submitting || this.recoveryPending) return;
+    if (this.closed || this.submitting || this.recoveryPending) return;
     const missing = this.fields.filter((field) => this.isMissing(field));
     if (missing.length > 0) {
       const message = `Required: ${missing.map((field) => field.label).join(", ")}.`;
@@ -6536,8 +6548,10 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.refreshDraftState();
     try {
       await this.onSubmit({ ...this.values });
+      if (this.closed) return;
       this.close();
     } catch (error) {
+      if (this.closed) return;
       const message = error instanceof Error ? error.message : String(error);
       this.showError(message);
       if (this.errorEl?.isConnected) {
@@ -6557,6 +6571,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.errorEl.setText(message);
   }
   updateValue(field, value) {
+    if (this.closed) return;
     if ((field.type === "text" || field.type === "textarea") && field.readOnly) return;
     if (this.recoveryPending || this.draft?.frozen()) return;
     this.values[field.id] = value;
@@ -6564,8 +6579,10 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     if (this.draft) {
       this.draftStatus?.setText("Saving local unfinished capture\u2026");
       void this.draft.onChange({ ...this.values }).then(() => {
+        if (this.closed) return;
         this.draftStatus?.setText("Unfinished capture saved locally. Close keeps it; reopening requires explicit recovery.");
       }).catch((error) => {
+        if (this.closed) return;
         const message = `Draft was not saved: ${error instanceof Error ? error.message : String(error)}`;
         this.showError(message);
         new import_obsidian2.Notice(message, 1e4);
@@ -6713,7 +6730,9 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
     execute.setAttr("aria-busy", "true");
     execute.setAttr("aria-describedby", errorId);
     execute.addEventListener("click", () => void this.execute(execute));
-    window.setTimeout(() => cancel.focus(), 0);
+    window.setTimeout(() => {
+      if (!this.closed) cancel.focus();
+    }, 0);
     void this.captureBaselines(execute);
   }
   onClose() {
@@ -6729,7 +6748,7 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
     restoreDurableFocus(opener, focusKey, this.modalEl);
   }
   async execute(button) {
-    if (this.submitted) return;
+    if (this.closed || this.submitted) return;
     this.submitted = true;
     button.disabled = true;
     try {
@@ -6737,8 +6756,10 @@ var ProposalReviewModal = class extends import_obsidian2.Modal {
       const reviewed = JSON.parse(this.previewSnapshot);
       validateReviewedProposal(reviewed);
       await this.onExecute(reviewed);
+      if (this.closed) return;
       this.close();
     } catch (error) {
+      if (this.closed) return;
       this.submitted = false;
       button.disabled = false;
       const message = error instanceof Error ? error.message : String(error);
@@ -7173,6 +7194,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
   entityType = "";
   entityStatus = "";
   renderGeneration = 0;
+  closed = false;
   entitySearchTimer = null;
   contextResizeObserver = null;
   handleKeydown = (event) => {
@@ -7219,12 +7241,16 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     return "radar";
   }
   async onOpen() {
+    this.closed = false;
     this.contentEl.addEventListener("keydown", this.handleKeydown);
     await this.render();
+    if (this.closed) return;
     this.contextResizeObserver = new ResizeObserver(() => this.reconcileContextPresentation());
     this.contextResizeObserver.observe(this.contentEl);
   }
   async onClose() {
+    this.closed = true;
+    ++this.renderGeneration;
     this.contentEl.removeEventListener("keydown", this.handleKeydown);
     if (this.entitySearchTimer !== null) window.clearTimeout(this.entitySearchTimer);
     this.entitySearchTimer = null;
@@ -7232,6 +7258,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     this.contextResizeObserver = null;
   }
   async render(announcement) {
+    if (this.closed) return;
     if (this.entitySearchTimer !== null) window.clearTimeout(this.entitySearchTimer);
     this.entitySearchTimer = null;
     const generation = ++this.renderGeneration;
@@ -8170,6 +8197,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   pendingConfirmationModals = /* @__PURE__ */ new Set();
   pendingWorkflowModals = /* @__PURE__ */ new Set();
   pendingProposalModals = /* @__PURE__ */ new Set();
+  pendingPlayerPreviewModals = /* @__PURE__ */ new Set();
   pendingCommandSearchModals = /* @__PURE__ */ new Set();
   pendingSessionRoomModals = /* @__PURE__ */ new Set();
   modalChainOpener = null;
@@ -8195,7 +8223,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       isCancelled: () => this.unloading
     });
     await this.loadSettings();
+    if (this.unloading) return;
     await this.recoverActiveSessionRegistry();
+    if (this.unloading) return;
     this.registerView(VIEW_TYPE, (leaf) => new ControlPlaneView(leaf, this));
     this.addRibbonIcon("radar", "Open Veiled Chicago Control Plane", () => void this.activateView());
     this.addSettingTab(new ControlPlaneSettingTab(this.app, this));
@@ -8275,6 +8305,8 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     this.pendingWorkflowModals.clear();
     for (const modal of this.pendingProposalModals) modal.close();
     this.pendingProposalModals.clear();
+    for (const modal of this.pendingPlayerPreviewModals) modal.close();
+    this.pendingPlayerPreviewModals.clear();
     for (const modal of this.pendingCommandSearchModals) modal.close();
     this.pendingCommandSearchModals.clear();
     for (const modal of this.pendingSessionRoomModals) modal.close();
@@ -8350,8 +8382,11 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     if (!isSafeMapUrl(this.settings.mapUrl)) this.settings.mapUrl = DEFAULT_SETTINGS.mapUrl;
   }
   async saveSettings() {
+    if (this.unloading) return;
     const snapshot = structuredClone(this.settings);
-    const saved = this.settingsSaveQueue.then(() => this.saveData(snapshot));
+    const saved = this.settingsSaveQueue.then(() => {
+      if (!this.unloading) return this.saveData(snapshot);
+    });
     this.settingsSaveQueue = saved.catch(() => void 0);
     await saved;
   }
@@ -8360,6 +8395,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     return adapter instanceof import_obsidian3.FileSystemAdapter ? `${(0, import_node_os.hostname)()} \xB7 ${adapter.getBasePath()}` : "No verified local filesystem target";
   }
   async activateView(section) {
+    if (this.unloading) return;
     let leaf;
     if (this.activationPromise) {
       leaf = await this.activationPromise;
@@ -8372,14 +8408,19 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         if (this.activationPromise === activation) this.activationPromise = null;
       }
     }
-    if (section && leaf.view instanceof ControlPlaneView) await leaf.view.navigateTo(section);
+    if (!this.unloading && section && leaf.view instanceof ControlPlaneView) await leaf.view.navigateTo(section);
   }
   async activateControlPlaneLeaf() {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = this.app.workspace.getLeaf("tab");
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
+      if (this.unloading) {
+        if (leaf.getViewState().type === VIEW_TYPE) leaf.detach();
+        return leaf;
+      }
     }
+    if (this.unloading) return leaf;
     await this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
@@ -8395,7 +8436,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     await this.refreshViews(`Context profile changed to ${profile}.`);
   }
   async refreshViews(announcement) {
+    if (this.unloading) return;
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+      if (this.unloading) return;
       const view = leaf.view;
       if (view instanceof ControlPlaneView) await view.render(announcement);
     }
@@ -8412,6 +8455,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }, delay);
   }
   openCommandSearch(opener, announce) {
+    if (this.unloading) return;
     let modal;
     modal = new ControlActionSearchModal(this.app, {
       actions: CONTROL_ACTIONS,
@@ -8495,6 +8539,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     );
   }
   announceToViews(message) {
+    if (this.unloading) return;
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof ControlPlaneView) leaf.view.announce(message);
     }
@@ -8700,6 +8745,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
   }
   async executeAction(actionId, source) {
+    if (this.unloading) return;
     const action = ACTION_BY_ID.get(actionId);
     if (!action) {
       new import_obsidian3.Notice(`Veiled Chicago Control Plane: unknown action '${actionId || "(empty)"}'.`);
@@ -8754,21 +8800,27 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     await this.performAndRecordAction(action);
   }
   async performAndRecordAction(action) {
+    if (this.unloading) return;
     try {
       await this.performAction(action);
+      if (this.unloading) return;
       const success = action.kind !== "script" || this.settings.recentRuns.find((record) => record.actionId === action.id)?.ok === true;
       await this.tryRecordRecentAction(action.id, success);
+      if (this.unloading) return;
       const outcome = success ? successfulActionReceipt(action).announcement : "attention required";
       this.announceToViews(`${action.title}: ${outcome}.`);
     } catch (error) {
+      if (this.unloading) return;
       await this.tryRecordRecentAction(action.id, false);
       this.reportActionError(action.title, error);
     }
   }
   async tryRecordRecentAction(actionId, success) {
+    if (this.unloading) return;
     try {
       await this.recordRecentAction(actionId, success);
     } catch (error) {
+      if (this.unloading) return;
       new import_obsidian3.Notice(
         `Activity receipt could not be saved: ${error instanceof Error ? error.message : String(error)}`,
         1e4
@@ -8788,6 +8840,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
   }
   reportActionError(title, error) {
+    if (this.unloading) return;
     const message = error instanceof Error ? error.message : String(error);
     new import_obsidian3.Notice(`${title}: ${message}`, 12e3);
     this.announceToViews(`${title} failed. ${message}`);
@@ -8825,6 +8878,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
   }
   async openFile(file, preserveWorkspace = false) {
+    if (this.unloading) return;
     if (!file) {
       throw new Error("The requested campaign note could not be resolved.");
     }
@@ -8840,6 +8894,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
     const leaf = this.app.workspace.getLeaf(preserveWorkspace || this.settings.openNotesInNewTab ? "tab" : false);
     await leaf.openFile(file, { active: true });
+    if (this.unloading) return;
     await this.app.workspace.revealLeaf(leaf);
   }
   async openWebViewer(action) {
@@ -9794,6 +9849,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   async recoverActiveSessionRegistry() {
     const lifecycleJsonl = await this.readOptionalLedger(VAULT_PATHS.lifecycleLedger);
+    if (this.unloading) return;
     if (!lifecycleJsonl) return;
     const parsed = recoverLifecycleFromJsonl(lifecycleJsonl);
     if (!parsed.ok) {
@@ -10597,7 +10653,8 @@ ${file.stat.mtime}`);
   }
   async openPlayerPreview(source, receipt) {
     const text = await this.readPlayerPreview(receipt);
-    new PlayerPreviewModal(this.app, receipt.public_title, receipt.recipient_context, text, async () => {
+    if (this.unloading) return;
+    const modal = new PlayerPreviewModal(this.app, receipt.public_title, receipt.recipient_context, text, async () => {
       try {
         const fresh = await this.runPlayerExport(source);
         if (fresh.rendered_sha256 !== receipt.rendered_sha256) throw new Error("Preview changed");
@@ -10605,13 +10662,17 @@ ${file.stat.mtime}`);
       } catch {
         throw new Error("Release recheck failed or this preview changed. Close it and generate a fresh preview from the operator workflow.");
       }
-    }).open();
+    }, () => this.pendingPlayerPreviewModals.delete(modal));
+    this.pendingPlayerPreviewModals.add(modal);
+    modal.open();
   }
   async runPlayerExport(source) {
+    if (this.unloading) throw new Error("The plugin unloaded before player export started.");
     if (!(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Player export requires a local filesystem adapter.");
     const adapter = this.app.vault.adapter;
     const root = adapter.getBasePath();
     const sourceHash = contentHash(await this.app.vault.read(source));
+    if (this.unloading) throw new Error("The plugin unloaded before player export started.");
     const filename = `handout-${sourceHash.slice(0, 12)}-player-preview.md`;
     const outputPath = `${PLAYER_EXPORT_ROOT}/${filename}`;
     const receiptPath = `${outputPath}.receipt.json`;
@@ -10683,6 +10744,7 @@ ${file.stat.mtime}`);
     return receipt;
   }
   async executeLedgerMutationPlan(plan, label, beforeWrite) {
+    if (this.unloading) return;
     beforeWrite?.();
     if (plan.status === "duplicate") {
       new import_obsidian3.Notice(`${label}: duplicate or already-recorded conflict; no write was made.`, 7e3);
@@ -10691,6 +10753,7 @@ ${file.stat.mtime}`);
     }
     if (!plan.proposal) throw new Error(`${label} did not compile a reviewed append proposal.`);
     await this.executeCandidateProposal(plan.proposal, beforeWrite);
+    if (this.unloading) return;
     if (plan.status === "conflict") {
       new import_obsidian3.Notice(`${label}: conflict recorded and downstream authority remains blocked.`, 1e4);
       this.announceToViews(`${label}: conflict recorded; no canon unlock occurred.`);
@@ -10715,6 +10778,7 @@ ${file.stat.mtime}`);
     const reviewed = { ...proposal, targetBaselines, evidenceBaselines };
     validateReviewedProposal(reviewed);
     await this.executeReviewedProposal(reviewed, beforeWrite);
+    if (this.unloading) throw new Error("The plugin unloaded before workflow completion.");
   }
   requireActiveSession() {
     const active = this.activeSession();
@@ -10722,6 +10786,7 @@ ${file.stat.mtime}`);
     return active;
   }
   reviewProposal(proposal, beforeExecute, afterExecute) {
+    if (this.unloading) return;
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
     modal = new ProposalReviewModal(
@@ -10730,6 +10795,7 @@ ${file.stat.mtime}`);
       async (reviewed) => {
         await beforeExecute?.();
         await this.executeReviewedProposal(reviewed);
+        if (this.unloading) return;
         await afterExecute?.();
       },
       () => this.pendingProposalModals.delete(modal),
@@ -10744,6 +10810,7 @@ ${file.stat.mtime}`);
     return { vault: sha256Hex(adapter.getBasePath()), roomPath: active?.roomPath ?? null, displayName: active?.displayName ?? null };
   }
   assertCaptureScope(draft) {
+    if (this.unloading) throw new Error("The plugin unloaded; reopen the capture after enabling it.");
     const scope = this.captureScope(draft.kind === "quick" ? null : this.activeSession());
     const blocked2 = captureDraftBlock(draft, scope);
     if (blocked2) throw new Error(blocked2);
@@ -10824,6 +10891,7 @@ ${file.stat.mtime}`);
     );
   }
   openWorkflowModal(heading, description, fields, submitLabel, onSubmit, draft, onDismiss, errorNoticeMessage) {
+    if (this.unloading) return;
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
     modal = new WorkflowFormModal(
@@ -10833,6 +10901,7 @@ ${file.stat.mtime}`);
       fields,
       submitLabel,
       async (values) => {
+        if (this.unloading) return;
         const priorOpener = this.modalChainOpener;
         this.modalChainOpener = focusOpener;
         try {
@@ -10912,6 +10981,7 @@ ${file.stat.mtime}`);
         let expected = null;
         let baselineMatched = false;
         await this.app.vault.process(appendTarget, (current) => {
+          if (this.unloading) return current;
           if (contentHash(current) !== item.baseline.contentHash) return current;
           baselineMatched = true;
           before = current;
@@ -10928,6 +10998,7 @@ ${file.stat.mtime}`);
       }
       if (this.unloading) throw new Error("The plugin unloaded before the transaction receipt was recorded.");
       await this.recordTransaction(proposal, true);
+      if (this.unloading) return;
       new import_obsidian3.Notice(`${proposal.title}: applied ${plan.length} reviewed operation(s).`, 7e3);
       this.announceToViews(
         `${proposal.title}: applied ${plan.length} reviewed operation(s); transaction ${proposal.id} recorded.`
@@ -10974,6 +11045,7 @@ ${file.stat.mtime}`);
     const segments = normalizeVaultPath(filePath).split("/").slice(0, -1);
     let current = "";
     for (const segment of segments) {
+      if (this.unloading) throw new Error("The plugin unloaded during folder preparation.");
       current = current ? `${current}/${segment}` : segment;
       const existing = this.app.vault.getAbstractFileByPath(current);
       if (existing instanceof import_obsidian3.TFile) throw new Error(`A file blocks required folder: ${current}`);
@@ -11072,6 +11144,7 @@ ${file.stat.mtime}`);
       };
       this.settings.recentRuns = [record, ...this.settings.recentRuns.filter((run) => run.actionId !== action.id)].slice(0, 8);
       await this.saveSettings();
+      if (this.unloading) return;
       new import_obsidian3.Notice(`${action.title}: ${payload.ok ? "PASS" : "attention required"}.`, payload.ok ? 4e3 : 1e4);
     } catch (error) {
       if (this.unloading) return;
@@ -11088,6 +11161,7 @@ ${file.stat.mtime}`);
         ...this.settings.recentRuns.filter((run) => run.actionId !== action.id)
       ].slice(0, 8);
       await this.saveSettings();
+      if (this.unloading) return;
       new import_obsidian3.Notice(`${action.title} failed: ${message}`, 12e3);
     } finally {
       this.runningActions.delete(action.id);
@@ -11095,6 +11169,7 @@ ${file.stat.mtime}`);
     }
   }
   invokeControlWrapper(scriptId) {
+    if (this.unloading) return Promise.reject(new Error("The plugin unloaded before the action started."));
     const adapter = this.app.vault.adapter;
     if (!(adapter instanceof import_obsidian3.FileSystemAdapter)) return Promise.reject(new Error("Local filesystem access is unavailable."));
     const root = adapter.getBasePath();
@@ -11294,8 +11369,9 @@ ${file.stat.mtime}`);
     return redacted;
   }
   async updateStatusButton() {
-    if (!this.statusButton) return;
+    if (this.unloading || !this.statusButton) return;
     const live = await this.readLiveState();
+    if (this.unloading) return;
     const sessionMatch = live.latestLabel.match(/(?:session|s)\s*0?(\d+)/i);
     const session = sessionMatch?.[1] ? `S${sessionMatch[1].padStart(2, "0")}` : "S?";
     this.statusButton.setText(`VC / ${session} / ${live.deploymentMode}`);

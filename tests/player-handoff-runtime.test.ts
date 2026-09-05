@@ -186,6 +186,7 @@ try {
   Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: class {} });
   const previewHost = {
     ...plugin,
+    pendingPlayerPreviewModals: new Set(),
     readPlayerPreview: (receipt: unknown) => methods.readPlayerPreview.call(plugin, receipt),
     runPlayerExport: run
   };
