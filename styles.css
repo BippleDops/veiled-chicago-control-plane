@@ -573,6 +573,7 @@
 
 .vc-control-workflow-intro,
 .vc-control-proposal-policy {
+  overflow-wrap: anywhere;
   border-inline-start: 3px solid var(--vccp-signal);
   padding-inline-start: 0.8rem;
   color: var(--text-muted);
@@ -605,8 +606,24 @@
   color: var(--text-muted);
 }
 
+.vc-control-workflow-modal .setting-item:has(textarea) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.vc-control-workflow-modal .setting-item:has(textarea) .setting-item-info {
+  margin-inline-end: 0;
+}
+
+.vc-control-workflow-modal .setting-item:has(textarea) .setting-item-control {
+  width: 100%;
+}
+
 .vc-control-workflow-modal textarea {
-  min-width: min(32rem, 60vw);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 8rem;
 }
 
