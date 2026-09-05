@@ -6315,7 +6315,17 @@ var PlayerPreviewModal = class extends import_obsidian2.Modal {
     copy.type = "button";
     copy.addEventListener("click", async () => {
       if (copy.disabled) return;
+      const ownerDocument = copy.ownerDocument;
+      const hadCopyFocus = ownerDocument.activeElement === copy;
+      let focusMoved = false;
       copy.disabled = true;
+      const preserveNewFocus = () => {
+        focusMoved = true;
+      };
+      ownerDocument.addEventListener("focusin", preserveNewFocus, true);
+      ownerDocument.addEventListener("pointerdown", preserveNewFocus, true);
+      ownerDocument.addEventListener("keydown", preserveNewFocus, true);
+      ownerDocument.defaultView?.addEventListener("blur", preserveNewFocus);
       status.setText("Checking current release status\u2026");
       try {
         const text = await this.recheckText();
@@ -6325,7 +6335,16 @@ var PlayerPreviewModal = class extends import_obsidian2.Modal {
       } catch {
         if (!this.closed) status.setText("Copy blocked. Close this preview and check the operator workflow before generating a fresh preview.");
       } finally {
-        if (!this.closed) copy.disabled = false;
+        ownerDocument.removeEventListener("focusin", preserveNewFocus, true);
+        ownerDocument.removeEventListener("pointerdown", preserveNewFocus, true);
+        ownerDocument.removeEventListener("keydown", preserveNewFocus, true);
+        ownerDocument.defaultView?.removeEventListener("blur", preserveNewFocus);
+        if (!this.closed) {
+          copy.disabled = false;
+          if (hadCopyFocus && !focusMoved && ownerDocument.activeElement === ownerDocument.body && this.modalEl.isConnected) {
+            copy.focus({ preventScroll: true });
+          }
+        }
       }
     });
     window.setTimeout(() => {
@@ -6351,7 +6370,7 @@ function restoreDurableFocus(opener, focusKey, closingModal) {
   }, 0);
 }
 var WorkflowFormModal = class extends import_obsidian2.Modal {
-  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0, focusOpener, draft) {
+  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0, focusOpener, draft, errorNoticeMessage) {
     super(app);
     this.heading = heading;
     this.description = description;
@@ -6360,6 +6379,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.onSubmit = onSubmit;
     this.onDismiss = onDismiss;
     this.draft = draft;
+    this.errorNoticeMessage = errorNoticeMessage;
     registerModalFocusTrap(this);
     this.opener = focusOpener === void 0 ? document.activeElement instanceof HTMLElement ? document.activeElement : null : focusOpener;
     this.openerFocusKey = this.opener?.dataset.vcFocus ?? null;
@@ -6524,7 +6544,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
         this.errorEl.tabIndex = -1;
         this.errorEl.focus({ preventScroll: true });
       }
-      new import_obsidian2.Notice(`Control Plane: ${message}`, 1e4);
+      new import_obsidian2.Notice(this.errorNoticeMessage ?? `Control Plane: ${message}`, 1e4);
     } finally {
       this.submitting = false;
       if (this.submitButton) this.submitButton.disabled = false;
@@ -10560,7 +10580,11 @@ ${file.stat.mtime}`);
           actor: "DM"
         });
         await this.openPlayerPreview(source, receipt);
-      }
+      },
+      void 0,
+      void 0,
+      // Notices outlive the operator form and can overlap a later player preview.
+      "Player handoff blocked. Check the operator workflow for details before opening a fresh preview."
     );
   }
   async readPlayerPreview(receipt) {
@@ -10799,7 +10823,7 @@ ${file.stat.mtime}`);
       () => this.openCaptureKinds.delete(kind)
     );
   }
-  openWorkflowModal(heading, description, fields, submitLabel, onSubmit, draft, onDismiss) {
+  openWorkflowModal(heading, description, fields, submitLabel, onSubmit, draft, onDismiss, errorNoticeMessage) {
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
     modal = new WorkflowFormModal(
@@ -10822,7 +10846,8 @@ ${file.stat.mtime}`);
         onDismiss?.();
       },
       focusOpener,
-      draft
+      draft,
+      errorNoticeMessage
     );
     this.pendingWorkflowModals.add(modal);
     modal.open();

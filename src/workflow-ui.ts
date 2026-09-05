@@ -88,7 +88,17 @@ export class PlayerPreviewModal extends Modal {
     copy.type = "button";
     copy.addEventListener("click", async () => {
       if (copy.disabled) return;
+      const ownerDocument = copy.ownerDocument;
+      const hadCopyFocus = ownerDocument.activeElement === copy;
+      let focusMoved = false;
       copy.disabled = true;
+      // Disabling a focused native button can move focus to BODY. Any later
+      // navigation belongs to the user and must not be undone on completion.
+      const preserveNewFocus = () => { focusMoved = true; };
+      ownerDocument.addEventListener("focusin", preserveNewFocus, true);
+      ownerDocument.addEventListener("pointerdown", preserveNewFocus, true);
+      ownerDocument.addEventListener("keydown", preserveNewFocus, true);
+      ownerDocument.defaultView?.addEventListener("blur", preserveNewFocus);
       status.setText("Checking current release status…");
       try {
         const text = await this.recheckText();
@@ -98,7 +108,16 @@ export class PlayerPreviewModal extends Modal {
       } catch {
         if (!this.closed) status.setText("Copy blocked. Close this preview and check the operator workflow before generating a fresh preview.");
       } finally {
-        if (!this.closed) copy.disabled = false;
+        ownerDocument.removeEventListener("focusin", preserveNewFocus, true);
+        ownerDocument.removeEventListener("pointerdown", preserveNewFocus, true);
+        ownerDocument.removeEventListener("keydown", preserveNewFocus, true);
+        ownerDocument.defaultView?.removeEventListener("blur", preserveNewFocus);
+        if (!this.closed) {
+          copy.disabled = false;
+          if (hadCopyFocus && !focusMoved && ownerDocument.activeElement === ownerDocument.body && this.modalEl.isConnected) {
+            copy.focus({ preventScroll: true });
+          }
+        }
       }
     });
     window.setTimeout(() => { if (!this.closed) body.focus(); }, 0);
@@ -152,7 +171,8 @@ export class WorkflowFormModal extends Modal {
     private readonly onSubmit: (values: WorkflowValues) => Promise<void> | void,
     private readonly onDismiss: () => void = () => undefined,
     focusOpener?: HTMLElement | null,
-    private readonly draft?: WorkflowDraftHooks
+    private readonly draft?: WorkflowDraftHooks,
+    private readonly errorNoticeMessage?: string
   ) {
     super(app);
     registerModalFocusTrap(this);
@@ -318,7 +338,7 @@ export class WorkflowFormModal extends Modal {
         this.errorEl.tabIndex = -1;
         this.errorEl.focus({ preventScroll: true });
       }
-      new Notice(`Control Plane: ${message}`, 10000);
+      new Notice(this.errorNoticeMessage ?? `Control Plane: ${message}`, 10000);
     } finally {
       this.submitting = false;
       if (this.submitButton) this.submitButton.disabled = false;

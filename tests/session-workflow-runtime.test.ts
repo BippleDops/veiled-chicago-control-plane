@@ -7,12 +7,15 @@ import { VAULT_PATHS } from "../src/paths";
 
 const require = createRequire(resolve("package.json"));
 const esbuild = require("esbuild") as typeof import("esbuild");
-const output = await esbuild.build({ stdin: { contents: 'export {default as Plugin} from "./src/main"; export {ProposalReviewModal, WorkflowFormModal} from "./src/workflow-ui";', resolveDir: process.cwd(), sourcefile: "workflow-test.ts" }, bundle: true, write: false, platform: "node", format: "cjs", external: ["obsidian"] });
+const output = await esbuild.build({ stdin: { contents: 'export {default as Plugin} from "./src/main"; export {ProposalReviewModal, WorkflowFormModal, PlayerPreviewModal} from "./src/workflow-ui";', resolveDir: process.cwd(), sourcefile: "workflow-test.ts" }, bundle: true, write: false, platform: "node", format: "cjs", external: ["obsidian"] });
 class FileView { file?: { path: string }; }
 class TFile { stat = { mtime: 1, size: 0 }; constructor(readonly path: string) {} }
 class TFolder { constructor(readonly path: string) {} }
 class FileSystemAdapter { getBasePath() { return "/synthetic-checkpoint-vault"; } }
-const obsidian = new Proxy({ FileView, TFile, TFolder, FileSystemAdapter }, { get: (target, key) => Reflect.get(target, key) ?? class {} });
+const notices: string[] = [];
+class Notice { constructor(message: string) { notices.push(message); } }
+class Modal { modalEl = {}; scope = { register: () => {} }; open() {} }
+const obsidian = new Proxy({ FileView, TFile, TFolder, FileSystemAdapter, Notice, Modal }, { get: (target, key) => Reflect.get(target, key) ?? class {} });
 const module = { exports: {} as Record<string, { prototype: Record<string, (...args: any[]) => any> }> };
 new Function("require", "module", "exports", output.outputFiles[0]!.text)((name: string) => name === "obsidian" ? obsidian : require(name), module, module.exports);
 const methods = module.exports.Plugin!.prototype;
@@ -259,4 +262,130 @@ for (const action of ["pause", "resume"] as const) {
     if (changeBeforeOperation === 1) assert.equal(writes.length, 0, "First-operation source drift blocks every write");
   }
 }
-console.log("session-workflow-runtime-tests PASS seven preserved/reused surfaces, verified terminal preview, checkpoint restart/stale-source review/retry, room/head/source races including async folder preparation, compensated receipt failure, repeated phase no-ops, stale-error focus, bounded readsets");
+// Exercise the compiled modal click handler with native-style focus loss when
+// disabling a focused button. User navigation is delivered during the await.
+class FocusDocument {
+  body: FocusElement;
+  activeElement: FocusElement;
+  listeners = new Map<string, Set<() => void>>();
+  defaultView = {
+    addEventListener: (type: string, callback: () => void) => this.addEventListener(`window:${type}`, callback),
+    removeEventListener: (type: string, callback: () => void) => this.removeEventListener(`window:${type}`, callback)
+  };
+  constructor() { this.body = new FocusElement(this, "body"); this.activeElement = this.body; }
+  addEventListener(type: string, callback: () => void) {
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(callback); this.listeners.set(type, listeners);
+  }
+  removeEventListener(type: string, callback: () => void) { this.listeners.get(type)?.delete(callback); }
+  emit(type: string) { this.listeners.get(type)?.forEach((callback) => callback()); }
+}
+class FocusElement {
+  children: FocusElement[] = [];
+  dataset: Record<string, string> = {};
+  listeners = new Map<string, () => Promise<void>>();
+  attributes = new Map<string, string>();
+  isConnected = true;
+  textContent = "";
+  private isDisabled = false;
+  constructor(readonly ownerDocument: FocusDocument, readonly tagName: string) {}
+  get disabled() { return this.isDisabled; }
+  set disabled(value: boolean) {
+    this.isDisabled = value;
+    if (value && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+  }
+  addClass() {}
+  setAttr(name: string, value: string) { this.attributes.set(name, value); }
+  setText(text: string) { this.textContent = text; }
+  createEl(tag: string, options: { text?: string; attr?: Record<string, string> } = {}) {
+    const child = new FocusElement(this.ownerDocument, tag);
+    child.textContent = options.text ?? "";
+    Object.entries(options.attr ?? {}).forEach(([name, value]) => child.setAttr(name, value));
+    this.children.push(child); return child;
+  }
+  createDiv() { return this.createEl("div"); }
+  addEventListener(type: string, callback: () => Promise<void>) { this.listeners.set(type, callback); }
+  focus() { this.ownerDocument.activeElement = this; this.ownerDocument.emit("focusin"); }
+  async click() { await this.listeners.get("click")?.(); }
+  all(): FocusElement[] { return [this, ...this.children.flatMap((child) => child.all())]; }
+}
+const savedGlobals = new Map(["document", "window", "navigator", "HTMLElement"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+try {
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: FocusElement });
+  for (const scenario of ["success", "recheck-failure", "clipboard-failure", "unfocused-copy", "move-to-close", "move-then-blur", "pointer-background", "keyboard-navigation", "window-blur", "close-pending"] as const) {
+    const document = new FocusDocument();
+    const timers: Array<() => void> = [];
+    let clipboardWrites = 0;
+    Object.defineProperty(globalThis, "document", { configurable: true, value: document });
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { setTimeout: (callback: () => void) => timers.push(callback) } });
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => {
+      if (scenario === "clipboard-failure") throw new Error("Clipboard unavailable");
+      assert.equal(text, "Reviewed public text"); clipboardWrites += 1;
+    } } } });
+    let resolveRecheck!: (text: string) => void;
+    let rejectRecheck!: (error: Error) => void;
+    const recheck = new Promise<string>((resolve, reject) => { resolveRecheck = resolve; rejectRecheck = reject; });
+    const contentEl = new FocusElement(document, "div");
+    const host = {
+      modalEl: new FocusElement(document, "div"), titleEl: new FocusElement(document, "h1"), contentEl,
+      publicTitle: "Reviewed card", recipientContext: "Whole party · local preview", text: "Reviewed public text",
+      recheckText: () => recheck, closed: false,
+      close() { this.closed = true; this.modalEl.isConnected = false; }
+    };
+    module.exports.PlayerPreviewModal!.prototype.onOpen!.call(host);
+    timers.forEach((callback) => callback());
+    const copy = contentEl.all().find((element) => element.textContent === "Recheck and copy player text")!;
+    const close = contentEl.all().find((element) => element.textContent === "Close preview")!;
+    const status = contentEl.all().find((element) => element.attributes.get("role") === "status")!;
+    if (scenario !== "unfocused-copy") copy.focus();
+    const pending = copy.click();
+    assert.equal(copy.disabled, true);
+    if (scenario !== "unfocused-copy") assert.equal(document.activeElement, document.body, "The fixture reproduces native focus loss on disabling Copy");
+    if (scenario === "move-to-close") close.focus();
+    if (scenario === "move-then-blur") { close.focus(); document.activeElement = document.body; }
+    if (scenario === "pointer-background") document.emit("pointerdown");
+    if (scenario === "keyboard-navigation") document.emit("keydown");
+    if (scenario === "window-blur") document.emit("window:blur");
+    if (scenario === "close-pending") { host.close(); close.focus(); }
+    if (scenario === "recheck-failure") rejectRecheck(new Error("PRIVATE source path changed"));
+    else resolveRecheck("Reviewed public text");
+    await pending;
+    assert.equal([...document.listeners.values()].reduce((count, values) => count + values.size, 0), 0, "Each completed or closed operation removes its document listeners");
+    if (["success", "recheck-failure", "clipboard-failure"].includes(scenario)) {
+      assert.equal(document.activeElement, copy, `${scenario}: restore focus lost solely by disabling Copy`);
+    } else {
+      assert.notEqual(document.activeElement, copy, `${scenario}: do not steal later user focus or focus a closed modal`);
+    }
+    if (!host.closed) assert.equal(copy.disabled, false);
+    assert.equal(clipboardWrites, ["recheck-failure", "clipboard-failure", "close-pending"].includes(scenario) ? 0 : 1);
+    assert.doesNotMatch(status.textContent, /PRIVATE/);
+    if (["recheck-failure", "clipboard-failure"].includes(scenario)) assert.match(status.textContent, /Copy blocked/);
+    else if (!host.closed) assert.match(status.textContent, /Reviewed player text copied/);
+  }
+
+  // The main workflow adapter forwards a handoff-only Notice override while
+  // preserving the full focused inline diagnostic and unrelated notices.
+  const privateError = "Unsafe dependency: 1-Campaign/DM/PRIVATE owner.md";
+  const genericNotice = "Player handoff blocked. Check the operator workflow for details before opening a fresh preview.";
+  const workflowHost: any = {
+    app: {}, pendingWorkflowModals: new Set(), executionTarget: () => "Synthetic fixture", modalChainOpener: null
+  };
+  new Notice("Unrelated plugin notice");
+  for (const noticeOverride of [genericNotice, undefined]) {
+    methods.openWorkflowModal!.call(workflowHost, "Fixture workflow", "Operator details", [], "Generate", async () => { throw new Error(privateError); }, undefined, undefined, noticeOverride);
+    const form = [...workflowHost.pendingWorkflowModals].at(-1) as any;
+    form.errorEl = errorEl;
+    errorEl.focused = false;
+    await form.submit();
+    assert.equal(errorEl.text, privateError, "Exact diagnostics stay inside the operator form");
+    assert.equal(errorEl.focused, true);
+    assert.equal(notices.at(-1), noticeOverride ?? `Control Plane: ${privateError}`, "Only explicitly scoped forms change Notice content");
+  }
+  assert.ok(notices.includes("Unrelated plugin notice"), "No unrelated Notice is cleared");
+} finally {
+  for (const [key, descriptor] of savedGlobals) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }
+}
+console.log("session-workflow-runtime-tests PASS seven preserved/reused surfaces, verified terminal preview, checkpoint restart/stale-source review/retry, room/head/source races including async folder preparation, compensated receipt failure, repeated phase no-ops, stale-error focus, bounded readsets, recipient Copy focus ownership and scoped generic Notices");

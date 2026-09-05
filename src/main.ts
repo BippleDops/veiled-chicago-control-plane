@@ -4427,7 +4427,11 @@ export default class VeiledChicagoControlPlane extends Plugin {
           actor: "DM"
         });
         await this.openPlayerPreview(source, receipt);
-      }
+      },
+      undefined,
+      undefined,
+      // Notices outlive the operator form and can overlap a later player preview.
+      "Player handoff blocked. Check the operator workflow for details before opening a fresh preview."
     );
   }
 
@@ -4702,7 +4706,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
     submitLabel: string,
     onSubmit: (values: WorkflowValues) => Promise<void> | void,
     draft?: WorkflowDraftHooks,
-    onDismiss?: () => void
+    onDismiss?: () => void,
+    errorNoticeMessage?: string
   ): void {
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: WorkflowFormModal;
@@ -4723,7 +4728,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
       },
       () => { this.pendingWorkflowModals.delete(modal); onDismiss?.(); },
       focusOpener,
-      draft
+      draft,
+      errorNoticeMessage
     );
     this.pendingWorkflowModals.add(modal);
     modal.open();

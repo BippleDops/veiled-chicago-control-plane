@@ -1947,12 +1947,14 @@
 
 .vc-control-entity-result {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.4rem 0.7rem;
   align-items: center;
   width: 100%;
   min-width: 0;
+  height: auto;
   min-height: 3.5rem;
+  white-space: normal;
   margin: 0;
   border: 1px solid var(--vccp-border);
   border-inline-start: 3px solid var(--vccp-seam);
@@ -1993,7 +1995,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem;
-  justify-content: end;
+  justify-content: start;
   min-width: 0;
 }
 

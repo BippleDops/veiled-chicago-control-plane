@@ -159,7 +159,11 @@ for (const handoffMode of ["reveal", "generate"] as const) {
   let previews = 0;
   await methods.openPlayerHandoff.call({
     eligiblePlayerHandouts: () => [source],
-    openWorkflowModal: (_heading: string, _description: string, _fields: unknown, _label: string, callback: typeof submit) => { submit = callback; },
+    openWorkflowModal: (_heading: string, _description: string, _fields: unknown, _label: string, callback: typeof submit, _draft: unknown, _dismiss: unknown, errorNoticeMessage: string) => {
+      submit = callback;
+      assert.match(errorNoticeMessage, /^Player handoff blocked\./, "Both handoff forms prevent private operator diagnostics from persisting in a Notice over a later preview");
+      assert.doesNotMatch(errorNoticeMessage, /1-Campaign|fixture\.md|descendant/);
+    },
     runPlayerExport: run,
     executeOperationalReceipt: async () => undefined,
     openPlayerPreview: async (selected: typeof source, receipt: unknown) => {
