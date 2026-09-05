@@ -55,6 +55,42 @@ export interface WorkflowDraftHooks {
   readonly onDiscard: () => Promise<void>;
 }
 
+export class EvidencePreviewModal extends Modal {
+  private bodyEl: HTMLElement | null = null;
+  private statusEl: HTMLElement | null = null;
+  private readonly opener: HTMLElement | null;
+
+  constructor(app: App, private readonly text: string, private readonly onDismiss: () => void) {
+    super(app);
+    registerModalFocusTrap(this);
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("vc-control-workflow-modal");
+    this.titleEl.setText("Played-session evidence · DM preview");
+    this.titleEl.id = `vcg-evidence-preview-${crypto.randomUUID()}`;
+    this.modalEl.setAttr("aria-labelledby", this.titleEl.id);
+    this.contentEl.createEl("p", { text: "Read-only originating evidence. Nothing was sent, written to canon, or submitted to a model." });
+    this.bodyEl = this.contentEl.createEl("pre", { cls: "vc-control-player-text", text: this.text, attr: { tabindex: "0", "aria-label": "Played-session evidence snapshot" } });
+    this.statusEl = this.contentEl.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
+    const close = this.contentEl.createEl("button", { text: "Close preview" });
+    close.type = "button";
+    close.addEventListener("click", () => this.close());
+  }
+
+  invalidate(): void {
+    this.bodyEl?.setText("This evidence snapshot is no longer current.");
+    this.statusEl?.setText("A vault source changed. Close this preview and generate a fresh one.");
+  }
+
+  onClose(): void {
+    this.onDismiss();
+    this.contentEl.empty();
+    restoreDurableFocus(this.opener, this.opener?.dataset.vcFocus ?? null, this.modalEl);
+  }
+}
+
 export class PlayerPreviewModal extends Modal {
   private readonly opener: HTMLElement | null;
   private closed = false;

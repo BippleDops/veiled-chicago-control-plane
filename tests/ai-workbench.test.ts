@@ -557,3 +557,72 @@ assert.ok(leakageMetrics.forbiddenSourceLeakageRate > 0);
 assert.ok(leakageMetrics.citationValidity < 1);
 
 console.log("ai-workbench-tests PASS bounded grounding, external opt-in, leakage, and evaluation corpus");
+
+// Session boundaries select originating records, never dates guessed from prose or ingestion.
+{
+  const ledger = await import('../src/evidence-ledger');
+  const { buildPlayedEvidencePreview, renderPlayedEvidencePreview } = await import('../src/ai-workbench');
+  const make = (session: string, payload: string, options: Partial<import('../src/evidence-ledger').EvidenceRecordInput> = {}) => ledger.createEvidenceRecord({
+    evidenceType: 'table-fact', authorityMode: 'played-observation', audience: 'dm', actor: 'Fixture observer',
+    sessionOrConcern: session, source: { runtimeOrigin: 'control-plane:table-fact' }, sourceSnapshotHash: ledger.sha256Hex(payload),
+    payloadVerbatim: payload, captureTimestamp: '2026-09-05T12:00:00.000Z', ...options
+  });
+  const early = make('Session 7', '  Rosa said “未確認 🧙🏽‍♀️ e\u0301”: the gate was not open.\n\tOrder unresolved.  ', { captureTimestamp: '2026-09-05T13:00:00.000Z' });
+  const boundary = make('Session 8', 'The witness denied entry; do not infer that the gate opened.');
+  const later = make('Session 9', 'LATER-SECRET-MUST-NOT-BE-QUOTED');
+  const undated = make('Earlier concern', 'UNDATED-SECRET-MUST-NOT-BE-QUOTED');
+  const unvalidated = make('Session 6', 'UNVALIDATED-SECRET-MUST-NOT-BE-QUOTED');
+  const pending = make('Session 8', 'PENDING-SECRET-MUST-NOT-BE-QUOTED');
+  const superseded = make('Session 8', 'SUPERSEDED-SECRET-MUST-NOT-BE-QUOTED');
+  const stale = make('Session 8', 'STALE-SECRET-MUST-NOT-BE-QUOTED', { source: { path: '2-World/Source.md' } });
+  const question = make('Session 8', 'QUESTION-MUST-NOT-BECOME-OUTCOME', { evidenceType: 'open-question' });
+  const all = [early, boundary, later, undated, unvalidated, pending, superseded, stale, question];
+  const reviews: import('../src/evidence-ledger').EvidenceReviewRecord[] = [];
+  const review = (record: typeof early, status: import('../src/evidence-ledger').FinalReviewStatus = 'approved') => {
+    const next = ledger.createEvidenceReviewRecord({ evidence: record, reviewStatus: status, reviewer: 'Fixture reviewer', reviewedAt: '2026-09-05T14:00:00.000Z', reason: 'Explicit evidence review, not canon promotion', preview: ledger.createEvidenceReviewPreview(record, record.sourceSnapshotHash, reviews), currentSourceSnapshotHash: record.sourceSnapshotHash, priorReviews: reviews });
+    reviews.push(next); return next;
+  };
+  all.filter(record => record !== pending).forEach(record => review(record));
+  review(superseded, 'superseded');
+  const sourceCheck = {
+    schema_version: 1, artifact_type: 'played-evidence-source-check', vault_path: '/fixture', through_session: 8, status: 'incomplete',
+    journals: [6, 7, 8].map(number => ({ session_number: number, path: `1-Campaign/Sessions/Session ${number}/c1a-session-${String(number).padStart(2, '0')}.md`, valid: number !== 6, sha256: number === 6 ? null : 'a'.repeat(64), reasons: number === 6 ? ['Missing played journal'] : [] })),
+    sources: [{ path: '2-World/Source.md', valid: true, sha256: 'b'.repeat(64), reasons: [] }]
+  };
+  const request = { throughSession: 8, query: 'gate', vaultPath: '/fixture', evidenceJsonl: ledger.serializeLedgerJsonl(all), reviewJsonl: ledger.serializeLedgerJsonl(reviews), sourceCheck };
+  const preview = buildPlayedEvidencePreview(request);
+  assert.deepEqual(new Set(preview.records.map(record => record.id)), new Set([early.id, boundary.id]));
+  assert.equal(preview.records[0]!.payloadVerbatim, early.payloadVerbatim);
+  const rendered = renderPlayedEvidencePreview(preview);
+  assert.match(rendered, /Capture, review and file order do not establish event sequence/);
+  assert.match(rendered, /original disposition: pending/);
+  assert.match(rendered, /Later recording-session labels \(1\)/);
+  assert.match(rendered, /Undated or unvalidated recording sessions \(2\)/);
+  for (const record of all.slice(2)) assert.ok(!rendered.includes(record.payloadVerbatim), 'Excluded payloads cannot leak into the originating evidence preview');
+  assert.ok(rendered.includes(early.payloadVerbatim));
+  assert.ok(preview.contextPack!.sources.every(source => source.audience === 'dm' && !source.externalEligible && source.evidenceIds.length === 1));
+  const originalLine = ledger.serializeLedgerRecord(early).slice(0, -1);
+  assert.equal(preview.contextPack!.sources.find(source => source.sourceId === early.id)!.snapshotHash, hashAiSourceContent(originalLine));
+  assert.equal(preview.contextPack!.sources.find(source => source.sourceId === early.id)!.excerpt.text, originalLine);
+  const shuffled = buildPlayedEvidencePreview({ ...request, evidenceJsonl: ledger.serializeLedgerJsonl([...all].reverse()) });
+  assert.deepEqual(new Set(shuffled.records.map(record => record.id)), new Set([early.id, boundary.id]), 'Reversed ingestion order does not change the played-session scope');
+  assert.throws(() => buildPlayedEvidencePreview({ ...request, sourceCheck: { ...sourceCheck, vault_path: '/other' } }), /another vault/);
+  assert.throws(() => buildPlayedEvidencePreview({ ...request, sourceCheck: { ...sourceCheck, through_session: 9 } }), /session boundary/);
+  assert.throws(() => buildPlayedEvidencePreview({ ...request, sourceCheck: { ...sourceCheck, status: 'complete' } }), /contradicts/);
+  assert.throws(() => buildPlayedEvidencePreview({ ...request, sourceCheck: { ...sourceCheck, journals: sourceCheck.journals.filter(row => row.session_number !== 8) } }), /selected boundary/);
+  assert.throws(() => buildPlayedEvidencePreview({ ...request, evidenceJsonl: request.evidenceJsonl + ledger.serializeLedgerRecord(early) }), /repeats a record/);
+  const brokenReview = ledger.createEvidenceReviewRecord({ evidence: boundary, reviewStatus: 'approved', reviewer: 'Other reviewer', reviewedAt: '2026-09-05T14:00:00.000Z', reason: 'Incorrect prior set', preview: ledger.createEvidenceReviewPreview(boundary, boundary.sourceSnapshotHash, []), currentSourceSnapshotHash: boundary.sourceSnapshotHash, priorReviews: [] });
+  assert.throws(() => buildPlayedEvidencePreview({ ...request, reviewJsonl: ledger.serializeLedgerJsonl([reviews[0]!, brokenReview]) }), /review history changed/);
+  const tooLong = make('Session 8', 'oversized '.repeat(600)); review(tooLong);
+  const limited = buildPlayedEvidencePreview({ ...request, evidenceJsonl: ledger.serializeLedgerJsonl([...all, tooLong]), reviewJsonl: ledger.serializeLedgerJsonl(reviews) });
+  assert.ok(limited.excluded.some(row => row.evidenceId === tooLong.id && row.group === 'context-limit'));
+  assert.ok(!renderPlayedEvidencePreview(limited).includes(tooLong.payloadVerbatim));
+  const occurrenceId = '10000000-0000-4000-8000-000000000001';
+  const one = make('Session 8', 'One wording', { occurrenceId });
+  const two = make('Session 8', 'Changed wording', { occurrenceId });
+  review(one); review(two);
+  const ambiguous = buildPlayedEvidencePreview({ ...request, evidenceJsonl: ledger.serializeLedgerJsonl([one, two]), reviewJsonl: ledger.serializeLedgerJsonl(reviews) });
+  assert.equal(ambiguous.records.length, 0);
+  assert.equal(ambiguous.excluded.filter(row => row.group === 'review-blocked').length, 2);
+}
+console.log('played-evidence-core-tests PASS explicit session grouping, original Unicode/provenance, review integrity, budgets and unresolved occurrence order');

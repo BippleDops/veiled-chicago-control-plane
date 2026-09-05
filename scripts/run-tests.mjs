@@ -13,6 +13,7 @@ const testEntries = [
   "tests/vc4-rehearsal.test.ts",
   "tests/world-state.test.ts",
   "tests/ai-workbench.test.ts",
+  "tests/played-evidence-runtime.test.ts",
   "tests/operating.test.ts",
   "tests/navigation.test.ts",
   "tests/entity-navigator.test.ts",

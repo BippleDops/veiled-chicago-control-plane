@@ -413,10 +413,11 @@ const BASE_CONTROL_ACTIONS = [
   {
     id: "open-ai-workbench",
     title: "AI Workbench",
-    description: "Open the bounded, source-cited draft workbench when its explicit feature flag is enabled.",
+    description: "Preview originating evidence through an explicitly validated played session; no model call or canon writes.",
     group: "AI and governance",
     icon: "brain-circuit",
-    kind: "workflow"
+    kind: "workflow",
+    desktopOnly: true
   },
   {
     id: "open-session-readiness",

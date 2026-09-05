@@ -22,6 +22,7 @@ import { execFile, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { hostname } from "node:os";
+import { buildPlayedEvidencePreview, renderPlayedEvidencePreview, validatePlayedEvidenceSourceCheck, type PlayedEvidenceSourceCheck } from "./ai-workbench";
 import {
   captureDraftBlock,
   captureDraftFieldsBlock,
@@ -154,6 +155,7 @@ import {
   type TableEntityType
 } from "./table-operations";
 import {
+  EvidencePreviewModal,
   PlayerPreviewModal,
   ProposalReviewModal,
   WorkflowFormModal,
@@ -1884,10 +1886,11 @@ export default class VeiledChicagoControlPlane extends Plugin {
   private readonly insertedStateLabels = new Set<HTMLElement>();
   private readonly activeChildren = new Set<ChildProcess>();
   private readonly pendingConfirmationModals = new Set<ConfirmActionModal>();
-  private readonly pendingWorkflowModals = new Set<WorkflowFormModal>();
+  private readonly pendingWorkflowModals = new Set<WorkflowFormModal | EvidencePreviewModal>();
   private readonly pendingProposalModals = new Set<ProposalReviewModal>();
   private readonly pendingPlayerPreviewModals = new Set<PlayerPreviewModal>();
   private playerPreviewRevision = 0;
+  private evidencePreviewRevision = 0;
   private readonly pendingCommandSearchModals = new Set<ControlActionSearchModal>();
   private readonly pendingSessionRoomModals = new Set<SessionRoomSuggestModal>();
   private modalChainOpener: HTMLElement | null = null;
@@ -4215,10 +4218,84 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private async openAiWorkbench(): Promise<void> {
-    const policy = this.fileAt(AI_POLICY_PATH);
-    if (!policy) throw new Error(`AI policy note is missing: ${AI_POLICY_PATH}`);
-    await this.openFile(policy);
-    new Notice(`AI Workbench is proposal-only and local-first. Evaluation corpus: ${AI_EVALUATION_CORPUS_PATH}`, 9000);
+    if (this.unloading) return;
+    if (!(this.app.vault.adapter instanceof FileSystemAdapter)) throw new Error("Played evidence preview requires the local filesystem adapter.");
+    let dismissed = false;
+    this.openWorkflowModal(
+      "AI Workbench · Played-session evidence",
+      "Choose an explicit played-session boundary. Only approved originating observations can be quoted. Later, undated, unresolved and oversized records stay separate. Recording session does not establish event order. This preview calls no model and changes no campaign files.",
+      [
+        { id: "throughSession", label: "Through played session number", type: "text", required: true, placeholder: "Explicit session number" },
+        { id: "query", label: "Prioritize captured wording", type: "text", placeholder: "Optional words to prioritize within the bounded preview" }
+      ],
+      "Build DM evidence preview",
+      async (values) => {
+        const raw = stringValue(values, "throughSession");
+        if (!/^[1-9]\d{0,4}$/u.test(raw)) throw new Error("Enter a session number from 1 through 99999.");
+        const revision = this.evidencePreviewRevision;
+        const text = await this.readPlayedEvidencePreview(Number(raw), stringValue(values, "query"));
+        if (this.unloading || dismissed) return;
+        if (revision !== this.evidencePreviewRevision) throw new Error("Evidence sources changed while opening. Build a fresh preview.");
+        const modal = new EvidencePreviewModal(this.app, text, () => this.pendingWorkflowModals.delete(modal));
+        this.pendingWorkflowModals.add(modal);
+        modal.open();
+      },
+      undefined,
+      () => { dismissed = true; },
+      undefined,
+      { label: "Open AI policy", onSubmit: () => this.openFile(this.fileAt(AI_POLICY_PATH)) }
+    );
+  }
+
+  private async readPlayedEvidencePreview(throughSession: number, query: string): Promise<string> {
+    if (this.unloading || !(this.app.vault.adapter instanceof FileSystemAdapter)) throw new Error("Played evidence preview requires an active local Control Plane.");
+    const root = this.app.vault.adapter.getBasePath();
+    const revision = this.evidencePreviewRevision;
+    const readLedger = async (path: string): Promise<string> => {
+      const file = this.fileAt(path);
+      if (file && file.stat.size > 2 * 1024 * 1024) throw new Error(`Evidence preview ledger exceeds two MiB: ${path}`);
+      const text = await this.readOptionalLedger(path) ?? "";
+      if (new TextEncoder().encode(text).byteLength > 2 * 1024 * 1024) throw new Error(`Evidence preview ledger exceeds two MiB: ${path}`);
+      return text;
+    };
+    const [evidenceJsonl, reviewJsonl] = await Promise.all([readLedger(VAULT_PATHS.evidenceLedger), readLedger(VAULT_PATHS.reviewLedger)]);
+    const evidence = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] });
+    if (evidence.length > 512) throw new Error("Evidence preview exceeds its 512-record limit; no partial preview was built.");
+    const sessions = new Set<number>();
+    const sources = new Set<string>();
+    for (const record of evidence) {
+      if (record.recordKind !== "evidence") continue;
+      const match = /^Session ([1-9]\d*)$/u.exec(record.sessionOrConcern);
+      if (!match || Number(match[1]) > throughSession) continue;
+      sessions.add(Number(match[1]));
+      if (record.source.path) sources.add(record.source.path);
+    }
+    const check = await this.checkPlayedEvidenceSources(root, throughSession, [...sessions], [...sources]);
+    if (this.unloading) throw new Error("The Control Plane unloaded before evidence validation completed.");
+    const [currentEvidence, currentReviews] = await Promise.all([readLedger(VAULT_PATHS.evidenceLedger), readLedger(VAULT_PATHS.reviewLedger)]);
+    if (currentEvidence !== evidenceJsonl || currentReviews !== reviewJsonl || revision !== this.evidencePreviewRevision) throw new Error("Evidence sources changed during validation; build a fresh preview.");
+    const preview = buildPlayedEvidencePreview({ throughSession, query, vaultPath: root, evidenceJsonl, reviewJsonl, sourceCheck: check });
+    return renderPlayedEvidencePreview(preview);
+  }
+
+  private async checkPlayedEvidenceSources(root: string, throughSession: number, sessions: readonly number[], sources: readonly string[]): Promise<PlayedEvidenceSourceCheck> {
+    if (this.unloading) throw new Error("The Control Plane unloaded before evidence validation started.");
+    if (sessions.length + sources.length + 1 > 128) throw new Error("Evidence source validation is limited to 128 explicit paths; no partial preview was built.");
+    const script = `${root}/${PLAYER_EXPORT_SCRIPT}`;
+    if (!existsSync(script)) throw new Error(`Evidence source validator is missing: ${PLAYER_EXPORT_SCRIPT}`);
+    const args = [script, "--vault", root, "played-evidence-sources", "--through-session", String(throughSession), ...sessions.flatMap((number) => ["--session", String(number)]), ...sources.flatMap((path) => ["--source", path])];
+    return new Promise((resolve, reject) => {
+      const child = execFile(selectedPythonExecutable(this.settings.pythonExecutable), args,
+        { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: Math.min(this.settings.scriptTimeoutSeconds * 1000, 30000), maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+        (error, stdout, stderr) => {
+          this.activeChildren.delete(child);
+          if (this.unloading) { reject(new Error("The Control Plane unloaded during evidence validation.")); return; }
+          if (error) { reject(new Error(this.redactLocalOutput(stderr.trim() || stdout.trim() || error.message))); return; }
+          try { resolve(validatePlayedEvidenceSourceCheck(JSON.parse(stdout), root, throughSession)); }
+          catch (failure) { reject(failure); }
+        });
+      this.activeChildren.add(child);
+    });
   }
 
   private openSessionCloseoutReview(active: { roomPath: string; displayName: string }): void {
@@ -4574,6 +4651,10 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private invalidatePlayerPreviews(path: string, isFolder = false): void {
+    if (!this.unloading && !path.split("/").some((part) => part.startsWith("."))) {
+      this.evidencePreviewRevision += 1;
+      for (const modal of this.pendingWorkflowModals) if (modal instanceof EvidencePreviewModal) modal.invalidate();
+    }
     // The exporter indexes visible Markdown. Its own hidden outputs and JSONL
     // operational receipts cannot change that graph or invalidate their recheck.
     if (this.unloading || (!isFolder && !path.toLowerCase().endsWith(".md")) || path.split("/").some((part) => part.startsWith("."))) return;

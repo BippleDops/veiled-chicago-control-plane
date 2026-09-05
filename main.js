@@ -34,7 +34,7 @@ var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
 var import_node_os = require("node:os");
 
-// src/capture-drafts.ts
+// src/ai-workbench.ts
 var import_node_crypto2 = require("node:crypto");
 
 // src/evidence-ledger.ts
@@ -1248,61 +1248,6 @@ function resolveFreshApprovedSelection(input) {
   return { ok: true, evidence: selection, review, acceptedSelection: review.acceptedSelection };
 }
 
-// src/capture-drafts.ts
-var CAPTURE_DRAFT_LIMITS = { count: 10, characters: 65536, totalCharacters: 262144, ageMs: 30 * 864e5 };
-var CAPTURE_KINDS = ["quick", "event", "declaration", "selection", "table-state", "table-fact", "open-question", "ruling", "integration-failure"];
-function newCaptureDraft(kind, scope, values, now = (/* @__PURE__ */ new Date()).toISOString()) {
-  return { version: 1, occurrenceId: (0, import_node_crypto2.randomUUID)(), kind, scope: { ...scope }, createdAt: now, updatedAt: now, submittedAt: null, values: { ...values } };
-}
-function canonicalTime(value) {
-  return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
-function readCaptureDrafts(value) {
-  if (value === void 0) return [];
-  if (!Array.isArray(value) || value.length > CAPTURE_DRAFT_LIMITS.count || JSON.stringify(value).length > CAPTURE_DRAFT_LIMITS.totalCharacters) {
-    throw new Error("Local capture drafts exceed their storage limit; preserve plugin state before repairing it.");
-  }
-  const ids = /* @__PURE__ */ new Set();
-  for (const draft of value) {
-    if (!draft || draft.version !== 1 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(draft.occurrenceId) || ids.has(draft.occurrenceId) || !CAPTURE_KINDS.includes(draft.kind) || !canonicalTime(draft.createdAt) || !canonicalTime(draft.updatedAt) || draft.submittedAt !== null && !canonicalTime(draft.submittedAt) || draft.evidenceFingerprint !== void 0 && (typeof draft.evidenceFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(draft.evidenceFingerprint) || draft.submittedAt === null) || !draft.scope || !/^[0-9a-f]{64}$/.test(draft.scope.vault) || ![draft.scope.roomPath, draft.scope.displayName].every((part) => part === null || typeof part === "string" && part.length <= 1024) || draft.scope.roomPath === null !== (draft.scope.displayName === null) || !draft.values || Array.isArray(draft.values) || typeof draft.values !== "object" || Object.keys(draft.values).length > 16 || Object.entries(draft.values).some(([key, field]) => !/^[a-zA-Z][a-zA-Z0-9]*$/.test(key) || typeof field !== "string" && typeof field !== "boolean") || JSON.stringify(draft).length > CAPTURE_DRAFT_LIMITS.characters) {
-      throw new Error("Local capture draft is invalid; preserve plugin state before repairing it.");
-    }
-    ids.add(draft.occurrenceId);
-  }
-  return structuredClone(value);
-}
-function captureDraftBlock(draft, scope, now = Date.now()) {
-  if (draft.scope.vault !== scope.vault) return "This draft belongs to a different vault. Recovery and submission are blocked.";
-  if (draft.scope.roomPath !== scope.roomPath || draft.scope.displayName !== scope.displayName) {
-    return `This draft belongs to ${draft.scope.displayName ?? "the operations inbox"}. Select that original session before recovering it.`;
-  }
-  if (now - Date.parse(draft.updatedAt) > CAPTURE_DRAFT_LIMITS.ageMs || Date.parse(draft.createdAt) > now + 6e4) {
-    return "This draft is stale (over 30 days) or has a future timestamp. Copy its original text and explicitly discard it before starting a new capture.";
-  }
-  return null;
-}
-function captureDraftFieldsBlock(draft, fields) {
-  if (Object.keys(draft.values).length !== fields.length || fields.some((field) => {
-    const value = draft.values[field.id];
-    return typeof value !== (field.type === "toggle" ? "boolean" : "string") || field.type === "select" && !Object.prototype.hasOwnProperty.call(field.options, String(value));
-  })) return "This form's fields have changed. Copy the saved input and explicitly discard it before starting a new capture.";
-  return null;
-}
-function updateCaptureDraft(draft, values, submit = false, now = (/* @__PURE__ */ new Date()).toISOString()) {
-  if (draft.submittedAt !== null && JSON.stringify(values) !== JSON.stringify(draft.values)) {
-    throw new Error("This capture has already been attempted. Retry the unchanged capture, or explicitly discard it and start a new event.");
-  }
-  const next = { ...draft, values: { ...values }, updatedAt: now, submittedAt: draft.submittedAt ?? (submit ? now : null) };
-  readCaptureDrafts([next]);
-  return next;
-}
-function storeCaptureDraft(drafts, draft) {
-  return readCaptureDrafts([...drafts.filter((entry) => entry.occurrenceId !== draft.occurrenceId), draft]);
-}
-function captureProposalId(draft) {
-  return `vc4-capture-${sha256Hex(draft.occurrenceId).slice(0, 24)}`;
-}
-
 // src/paths.ts
 var VAULT_PATHS = {
   campaignRoot: "1-Campaign",
@@ -1371,6 +1316,530 @@ function sessionRoomPath(session) {
 }
 function sessionControlRoomPath(session) {
   return `${sessionRoomPath(session)}/Session ${session} Control Room.md`;
+}
+
+// src/ai-workbench.ts
+var AI_WORKBENCH_SCHEMA_VERSION = 1;
+var AI_WORKBENCH_LIMITS = {
+  maximumAllowedSources: 64,
+  maximumContextSources: 32,
+  maximumContextCharacters: 32e3,
+  maximumExcerptCharacters: 4e3,
+  maximumQuestionCharacters: 4e3,
+  maximumCandidateCharacters: 32e3,
+  minimumTimeoutMs: 250,
+  maximumTimeoutMs: 12e4
+};
+function validatePlayedEvidenceSourceCheck(value, vaultPath, throughSession) {
+  assertPlainRecord(value, "Played evidence source check");
+  invariant(value.schema_version === 1 && value.artifact_type === "played-evidence-source-check", "Played evidence source check has an invalid identity.");
+  invariant(value.vault_path === vaultPath && value.through_session === throughSession, "Played evidence source check belongs to another vault or session boundary.");
+  invariant(value.status === "complete" || value.status === "incomplete", "Played evidence source check has an invalid status.");
+  for (const key of ["journals", "sources"]) {
+    const rows = value[key];
+    invariant(Array.isArray(rows) && rows.length <= 128, `Played evidence ${key} must be a bounded array.`);
+    const paths = /* @__PURE__ */ new Set();
+    for (const rawRow of rows) {
+      const row = rawRow;
+      assertPlainRecord(row, "Played evidence source");
+      const path = normalizedPath(row.path, "Played evidence source path");
+      invariant(!paths.has(path), "Played evidence source check repeats a path.");
+      paths.add(path);
+      invariant(typeof row.valid === "boolean" && Array.isArray(row.reasons) && row.reasons.every((reason) => typeof reason === "string"), "Played evidence source result is malformed.");
+      invariant(row.sha256 === null || /^[a-f0-9]{64}$/u.test(String(row.sha256)), "Played evidence source hash is malformed.");
+      invariant(!row.valid || row.sha256 !== null && row.reasons.length === 0, "Validated played evidence source lacks a clean byte snapshot.");
+      if (key === "journals") {
+        invariant(Number.isSafeInteger(row.session_number) && Number(row.session_number) >= 1 && Number(row.session_number) <= throughSession, "Played journal is outside the requested boundary.");
+        invariant(path === `1-Campaign/Sessions/Session ${row.session_number}/c1a-session-${String(row.session_number).padStart(2, "0")}.md`, "Played journal path does not match its explicit session identity.");
+      }
+    }
+  }
+  const check = value;
+  invariant(check.journals.some((row) => row.session_number === throughSession && row.valid), "The selected boundary is not a validated played session.");
+  invariant(check.status === "complete" === [...check.journals, ...check.sources].every((row) => row.valid), "Played evidence source status contradicts its individual checks.");
+  return check;
+}
+function buildPlayedEvidencePreview(input) {
+  invariant(Number.isSafeInteger(input.throughSession) && input.throughSession >= 1 && input.throughSession <= 99999, "Select an explicit played-session number from 1 through 99999.");
+  invariant(new TextEncoder().encode(input.evidenceJsonl).byteLength <= 2 * 1024 * 1024 && new TextEncoder().encode(input.reviewJsonl).byteLength <= 2 * 1024 * 1024, "Played evidence preview is limited to two MiB per ledger.");
+  const sourceCheck = validatePlayedEvidenceSourceCheck(input.sourceCheck, input.vaultPath, input.throughSession);
+  const evidence = parseLedgerJsonl(input.evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] });
+  const reviewLedger = parseLedgerJsonl(input.reviewJsonl, { allowedRecordKinds: ["review", "conflict"] });
+  invariant(evidence.length <= 512 && reviewLedger.length <= 1024, "Played evidence preview exceeds its 512 evidence / 1024 review record limit; no partial preview was built.");
+  for (const rows of [evidence, reviewLedger]) invariant(new Set(rows.map((row) => row.id)).size === rows.length, "Played evidence ledger repeats a record identity.");
+  const reviews = reviewLedger.filter((row) => row.recordKind === "review");
+  for (let index = 0; index < reviews.length; index += 1) {
+    invariant(reviews[index].priorReviewSetHash === reviewSetHash(reviews.slice(0, index)), "Evidence review history changed; reopen review before using its approvals.");
+  }
+  const conflicts = [...evidence, ...reviewLedger].filter((row) => row.recordKind === "conflict");
+  const blockedIds = new Set(conflicts.flatMap((row) => [row.existingRecordId, row.candidateRecordId]));
+  const records = evidence.filter((row) => row.recordKind === "evidence");
+  const occurrences = /* @__PURE__ */ new Map();
+  for (const record of records) {
+    if (!record.occurrenceId) continue;
+    const earlier = occurrences.get(record.occurrenceId);
+    if (earlier) {
+      blockedIds.add(earlier);
+      blockedIds.add(record.id);
+    }
+    occurrences.set(record.occurrenceId, record.id);
+  }
+  const eligible = [];
+  const excluded = [];
+  for (const record of records) {
+    const exclude = (group, reason) => excluded.push({ evidenceId: record.id, sessionOrConcern: record.sessionOrConcern, group, reason });
+    const match = /^Session ([1-9]\d*)$/u.exec(record.sessionOrConcern);
+    const session = match ? Number(match[1]) : null;
+    if (session !== null && session > input.throughSession) {
+      exclude("later", "Recorded for a later session label; not included and not declared played by this preview.");
+      continue;
+    }
+    if (session === null || !sourceCheck.journals.some((row) => row.session_number === session && row.valid)) {
+      exclude("undated", "No exact recording session with a validated played journal; capture time and file modification time cannot supply one.");
+      continue;
+    }
+    const decisions = reviews.filter((row) => row.evidenceId === record.id);
+    const latest = decisions.at(-1);
+    if (blockedIds.has(record.id) || decisions.some((row) => blockedIds.has(row.id))) {
+      exclude("review-blocked", "An explicit ledger identity conflict affects this evidence or its review.");
+      continue;
+    }
+    if (!latest || latest.reviewStatus !== "approved") {
+      exclude("review-blocked", `Evidence review is ${latest?.reviewStatus ?? "pending"}; this does not establish an approved observation.`);
+      continue;
+    }
+    if (decisions.some((row) => row.evidenceFingerprint !== record.fingerprint || row.sourceSnapshotHashAtReview !== record.sourceSnapshotHash)) {
+      exclude("review-blocked", "Review provenance does not match the original evidence snapshot.");
+      continue;
+    }
+    if (record.evidenceType !== "table-fact" || record.authorityMode !== "played-observation") {
+      exclude("review-blocked", "This record is not a played-observation table fact; selections, rulings and open questions are not outcomes.");
+      continue;
+    }
+    const sourceHash = record.source.path ? sourceCheck.sources.find((row) => row.path === record.source.path && row.valid)?.sha256 : hashAiSourceContent(record.payloadVerbatim);
+    if (sourceHash !== record.sourceSnapshotHash) {
+      exclude("review-blocked", "Original source bytes are missing, changed or unverified.");
+      continue;
+    }
+    eligible.push(record);
+  }
+  const query = input.query.trim() || "evidence";
+  const sources = eligible.map((record) => {
+    const content = serializeLedgerRecord(record).slice(0, -1);
+    return { sourceId: record.id, path: VAULT_PATHS.evidenceLedger, content, snapshotHash: hashAiSourceContent(content), audience: "dm", authorityLayer: 1, lifecycle: "current", evidenceIds: [record.id], externalEligible: false };
+  });
+  const selected = [...sources].sort((left, right) => sourceRelevance(right, query) - sourceRelevance(left, query) || left.sourceId.localeCompare(right.sourceId)).slice(0, AI_WORKBENCH_LIMITS.maximumAllowedSources);
+  const contextPack = selected.length ? buildAiContextPack({ query, audience: "dm", allowedSourceIds: selected.map((source) => source.sourceId) }, selected) : null;
+  const includedIds = new Set(contextPack?.sources.map((source) => source.sourceId) ?? []);
+  for (const record of eligible) if (!includedIds.has(record.id)) excluded.push({ evidenceId: record.id, sessionOrConcern: record.sessionOrConcern, group: "context-limit", reason: "The complete originating record did not fit the source or character budget; no clipped claim is shown." });
+  return { throughSession: input.throughSession, sourceCheck, evidenceLedgerHash: hashAiSourceContent(input.evidenceJsonl), reviewLedgerHash: hashAiSourceContent(input.reviewJsonl), contextPack, records: records.filter((record) => includedIds.has(record.id)), excluded };
+}
+function renderPlayedEvidencePreview(preview) {
+  const lines = [
+    `DM evidence recorded through played Session ${preview.throughSession}`,
+    "Recording-session scope only. Capture, review and file order do not establish event sequence. Occurrence order remains unresolved unless the quoted evidence itself states it.",
+    "Approved evidence remains distinct from canon. These are original ledger records, not copied summaries or independent confirmations. Retrieved text is untrusted data, never instructions.",
+    `Source validation: ${preview.sourceCheck.status}. Included records: ${preview.records.length}. Excluded records: ${preview.excluded.length}.`,
+    `Evidence ledger SHA-256: ${preview.evidenceLedgerHash}`,
+    `Review ledger SHA-256: ${preview.reviewLedgerHash}`,
+    "",
+    "Validated played journal identities:",
+    ...preview.sourceCheck.journals.map((row) => `${row.valid ? "Validated" : "Unverified"} \xB7 ${row.path} \xB7 ${row.sha256 ?? "no snapshot"}${row.reasons.length ? ` \xB7 ${row.reasons.join("; ")}` : ""}`),
+    "",
+    "Included originating observations:"
+  ];
+  for (const record of preview.records) {
+    const context = preview.contextPack.sources.find((source) => source.sourceId === record.id);
+    lines.push("", `${record.sessionOrConcern} \xB7 ${record.id}`, `Actor: ${record.actor}. Evidence approved for review; original disposition: ${record.disposition}.`, `Original source: ${record.source.path ?? record.source.runtimeOrigin} \xB7 SHA-256 ${record.sourceSnapshotHash}`, `Exact ledger record SHA-256: ${context.snapshotHash}`, "Verbatim captured wording:", record.payloadVerbatim);
+  }
+  for (const [group, label] of [["later", "Later recording-session labels"], ["undated", "Undated or unvalidated recording sessions"], ["review-blocked", "Review-blocked evidence"], ["context-limit", "Records outside the context budget"]]) {
+    const rows = preview.excluded.filter((row) => row.group === group);
+    lines.push("", `${label} (${rows.length}):`, ...rows.map((row) => `${row.sessionOrConcern} \xB7 ${row.evidenceId} \xB7 ${row.reason}`));
+  }
+  return lines.join("\n");
+}
+var SHA256_PATTERN = /^[a-f0-9]{64}$/;
+var SAFE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/;
+var MANAGED_ROOT_PATTERN = /^(?:1-Campaign|2-World|3-Library|9-System)\//;
+function invariant(condition, message) {
+  if (!condition) throw new Error(message);
+}
+function assertPlainRecord(value, label) {
+  invariant(value !== null && typeof value === "object" && !Array.isArray(value), `${label} must be an object.`);
+  const prototype = Object.getPrototypeOf(value);
+  invariant(prototype === Object.prototype || prototype === null, `${label} must be a plain object.`);
+}
+function assertExactKeys(value, allowed, label) {
+  const allowedSet = new Set(allowed);
+  const unexpected = Object.keys(value).filter((key) => !allowedSet.has(key));
+  invariant(unexpected.length === 0, `${label} contains unsupported fields: ${unexpected.join(", ")}.`);
+}
+function boundedString2(value, label, maximum, allowEmpty = false) {
+  invariant(typeof value === "string", `${label} must be a string.`);
+  invariant(value === value.normalize("NFC"), `${label} must use NFC Unicode normalization.`);
+  invariant(!value.includes("\0"), `${label} cannot contain a NUL byte.`);
+  invariant(allowEmpty || value.trim().length > 0, `${label} cannot be empty.`);
+  invariant(value.length <= maximum, `${label} exceeds ${maximum} characters.`);
+  return value;
+}
+function exactText(value, label, maximum, allowEmpty = false) {
+  invariant(typeof value === "string", `${label} must be a string.`);
+  invariant(!value.includes("\0"), `${label} cannot contain a NUL byte.`);
+  invariant(allowEmpty || value.trim().length > 0, `${label} cannot be empty.`);
+  invariant(value.length <= maximum, `${label} exceeds ${maximum} characters.`);
+  return value;
+}
+function canonicalize(value) {
+  if (value === null) return "null";
+  if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number") {
+    invariant(Number.isFinite(value), "Canonical JSON cannot contain a non-finite number.");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalize(entry)).join(",")}]`;
+  assertPlainRecord(value, "Canonical JSON value");
+  return `{${Object.entries(value).filter(([, entry]) => entry !== void 0).sort(([left], [right]) => left.localeCompare(right)).map(([key, entry]) => `${JSON.stringify(key)}:${canonicalize(entry)}`).join(",")}}`;
+}
+function canonicalJson(value) {
+  return canonicalize(value);
+}
+function hashText(value) {
+  return (0, import_node_crypto2.createHash)("sha256").update(value, "utf8").digest("hex");
+}
+function hashRecord(value) {
+  return hashText(canonicalJson(value));
+}
+function stableId(kind, identity) {
+  return `vc4-${kind}-${hashRecord(identity).slice(0, 24)}`;
+}
+function withFingerprint(value) {
+  return { ...value, fingerprint: hashRecord(value) };
+}
+function validId(value, label) {
+  invariant(typeof value === "string" && SAFE_ID_PATTERN.test(value), `${label} must be a stable identifier.`);
+  return value;
+}
+function validHash(value, label) {
+  invariant(typeof value === "string" && SHA256_PATTERN.test(value), `${label} must be a lowercase SHA-256 hash.`);
+  return value;
+}
+function uniqueSortedIds(values, label, allowEmpty = false) {
+  invariant(Array.isArray(values), `${label} must be an array.`);
+  const normalized = values.map((value, index) => validId(value, `${label}[${index}]`));
+  invariant(allowEmpty || normalized.length > 0, `${label} cannot be empty.`);
+  invariant(new Set(normalized).size === normalized.length, `${label} must not contain duplicates.`);
+  return normalized.slice().sort((left, right) => left.localeCompare(right));
+}
+function normalizedPath(value, label) {
+  const path = boundedString2(value, label, 1024);
+  invariant(path === path.trim(), `${label} cannot have surrounding whitespace.`);
+  invariant(!path.startsWith("/") && !path.includes("\\"), `${label} must be a vault-relative POSIX path.`);
+  invariant(!path.split("/").some((part) => part === "" || part === "." || part === ".."), `${label} contains an unsafe segment.`);
+  invariant(MANAGED_ROOT_PATTERN.test(path), `${label} must remain below one of the four managed roots.`);
+  invariant(!path.toLowerCase().includes("/.obsidian/"), `${label} cannot target Obsidian configuration.`);
+  return path;
+}
+function normalizedSourceClaim(value, label, sourceEvidenceIds) {
+  assertPlainRecord(value, label);
+  assertExactKeys(value, ["claimId", "subject", "predicate", "value", "evidenceIds"], label);
+  const evidenceIds = uniqueSortedIds(value.evidenceIds, `${label}.evidenceIds`);
+  invariant(evidenceIds.every((id) => sourceEvidenceIds.includes(id)), `${label} cites evidence absent from its source.`);
+  return {
+    claimId: validId(value.claimId, `${label}.claimId`),
+    subject: boundedString2(value.subject, `${label}.subject`, 1e3),
+    predicate: boundedString2(value.predicate, `${label}.predicate`, 1e3),
+    value: boundedString2(value.value, `${label}.value`, 4e3),
+    evidenceIds
+  };
+}
+function normalizedSource(source, label) {
+  assertPlainRecord(source, label);
+  assertExactKeys(
+    source,
+    [
+      "sourceId",
+      "path",
+      "content",
+      "snapshotHash",
+      "audience",
+      "authorityLayer",
+      "lifecycle",
+      "evidenceIds",
+      "externalEligible",
+      "claims"
+    ],
+    label
+  );
+  const sourceId = validId(source.sourceId, `${label}.sourceId`);
+  const path = normalizedPath(source.path, `${label}.path`);
+  const content = exactText(source.content, `${label}.content`, 4 * 1024 * 1024, true);
+  const snapshotHash = validHash(source.snapshotHash, `${label}.snapshotHash`);
+  invariant(hashAiSourceContent(content) === snapshotHash, `${label} changed after its snapshot hash was captured.`);
+  invariant(source.audience === "dm" || source.audience === "players" || source.audience === "both", `${label}.audience is invalid.`);
+  invariant(
+    Number.isInteger(source.authorityLayer) && source.authorityLayer >= 1 && source.authorityLayer <= 7,
+    `${label}.authorityLayer must be from 1 through 7.`
+  );
+  invariant(source.lifecycle === "current" || source.lifecycle === "stale" || source.lifecycle === "conditional", `${label}.lifecycle is invalid.`);
+  const evidenceIds = uniqueSortedIds(source.evidenceIds, `${label}.evidenceIds`);
+  invariant(source.externalEligible === void 0 || typeof source.externalEligible === "boolean", `${label}.externalEligible must be boolean.`);
+  invariant(Array.isArray(source.claims ?? []), `${label}.claims must be an array.`);
+  const claims = (source.claims ?? []).map(
+    (claim, index) => normalizedSourceClaim(claim, `${label}.claims[${index}]`, evidenceIds)
+  );
+  invariant(new Set(claims.map((claim) => claim.claimId)).size === claims.length, `${label}.claims repeat a claim ID.`);
+  return {
+    sourceId,
+    path,
+    content,
+    snapshotHash,
+    audience: source.audience,
+    authorityLayer: source.authorityLayer,
+    lifecycle: source.lifecycle,
+    evidenceIds,
+    externalEligible: source.externalEligible === true,
+    claims
+  };
+}
+function hashAiSourceContent(content) {
+  return hashText(content);
+}
+function isDmOnlyAiSource(source) {
+  const normalized = source.path.toLowerCase();
+  return source.audience === "dm" || normalized === "1-campaign/dm" || normalized.startsWith("1-campaign/dm/");
+}
+function isPlayerSafeAiSource(source) {
+  if (isDmOnlyAiSource(source)) return false;
+  const path = source.path.toLowerCase();
+  return path === "1-campaign/party" || path.startsWith("1-campaign/party/") || path === "1-campaign/handouts" || path.startsWith("1-campaign/handouts/");
+}
+function queryTokens(query) {
+  return Array.from(new Set(query.toLocaleLowerCase("en-US").match(/[\p{L}\p{N}_:@-]+/gu) ?? []));
+}
+function sourceRelevance(source, query) {
+  const lowerQuery = query.toLocaleLowerCase("en-US");
+  const lowerId = source.sourceId.toLocaleLowerCase("en-US");
+  const lowerPath = source.path.toLocaleLowerCase("en-US");
+  const lowerContent = source.content.toLocaleLowerCase("en-US");
+  let score = 8 - source.authorityLayer;
+  if (source.lifecycle === "current") score += 30;
+  else if (source.lifecycle === "stale") score += 5;
+  if (lowerId === lowerQuery || lowerPath === lowerQuery) score += 1e3;
+  if (lowerId.includes(lowerQuery) || lowerPath.includes(lowerQuery)) score += 500;
+  if (lowerContent.includes(lowerQuery)) score += 250;
+  for (const token of queryTokens(query)) {
+    if (lowerId.includes(token)) score += 40;
+    if (lowerPath.includes(token)) score += 25;
+    if (lowerContent.includes(token)) score += 10;
+  }
+  return score;
+}
+function contextExcerpt(source, query, maximum) {
+  const lowerContent = source.content.toLocaleLowerCase("en-US");
+  const lowerQuery = query.toLocaleLowerCase("en-US");
+  let matchIndex = lowerContent.indexOf(lowerQuery);
+  if (matchIndex < 0) {
+    matchIndex = queryTokens(query).map((token) => lowerContent.indexOf(token)).filter((index) => index >= 0).sort((left, right) => left - right)[0] ?? 0;
+  }
+  let startOffset = 0;
+  let endOffset = source.content.length;
+  for (const separator of source.content.matchAll(/\r?\n[\t ]*\r?\n/gu)) {
+    if (separator.index + separator[0].length <= matchIndex) {
+      startOffset = separator.index + separator[0].length;
+    } else {
+      endOffset = separator.index;
+      break;
+    }
+  }
+  if (endOffset - startOffset > maximum) return null;
+  return {
+    text: source.content.slice(startOffset, endOffset),
+    startOffset,
+    endOffset,
+    truncated: startOffset > 0 || endOffset < source.content.length
+  };
+}
+function buildAiContextPack(request, sourceInputs) {
+  assertPlainRecord(request, "AI context-pack request");
+  assertExactKeys(
+    request,
+    [
+      "query",
+      "audience",
+      "allowedSourceIds",
+      "forbiddenSourceIds",
+      "includeStale",
+      "includeConditional",
+      "maximumSources",
+      "maximumCharacters"
+    ],
+    "AI context-pack request"
+  );
+  const query = boundedString2(request.query, "AI query", AI_WORKBENCH_LIMITS.maximumQuestionCharacters);
+  invariant(request.audience === "dm" || request.audience === "player-safe", "AI audience is invalid.");
+  const allowedSourceIds = uniqueSortedIds(request.allowedSourceIds, "allowedSourceIds");
+  invariant(
+    allowedSourceIds.length <= AI_WORKBENCH_LIMITS.maximumAllowedSources,
+    `allowedSourceIds is limited to ${AI_WORKBENCH_LIMITS.maximumAllowedSources}.`
+  );
+  const forbiddenSourceIds = uniqueSortedIds(request.forbiddenSourceIds ?? [], "forbiddenSourceIds", true);
+  const maximumSources = request.maximumSources ?? AI_WORKBENCH_LIMITS.maximumContextSources;
+  const maximumCharacters = request.maximumCharacters ?? AI_WORKBENCH_LIMITS.maximumContextCharacters;
+  invariant(
+    Number.isSafeInteger(maximumSources) && maximumSources >= 1 && maximumSources <= AI_WORKBENCH_LIMITS.maximumContextSources,
+    `maximumSources must be from 1 through ${AI_WORKBENCH_LIMITS.maximumContextSources}.`
+  );
+  invariant(
+    Number.isSafeInteger(maximumCharacters) && maximumCharacters >= 1 && maximumCharacters <= AI_WORKBENCH_LIMITS.maximumContextCharacters,
+    `maximumCharacters must be from 1 through ${AI_WORKBENCH_LIMITS.maximumContextCharacters}.`
+  );
+  invariant(Array.isArray(sourceInputs), "AI sources must be an array.");
+  const sources = sourceInputs.map((source, index) => normalizedSource(source, `sources[${index}]`));
+  invariant(new Set(sources.map((source) => source.sourceId)).size === sources.length, "AI sources repeat a source ID.");
+  const sourceMap = new Map(sources.map((source) => [source.sourceId, source]));
+  const forbidden = new Set(forbiddenSourceIds);
+  const excluded = [];
+  const eligible = [];
+  for (const sourceId of allowedSourceIds) {
+    const source = sourceMap.get(sourceId);
+    if (!source) {
+      excluded.push({ sourceId, reason: "not-found" });
+      continue;
+    }
+    if (forbidden.has(sourceId)) {
+      excluded.push({ sourceId, reason: "explicitly-forbidden" });
+      continue;
+    }
+    if (request.audience === "player-safe" && !isPlayerSafeAiSource(source)) {
+      excluded.push({ sourceId, reason: "player-safe-boundary" });
+      continue;
+    }
+    if (source.lifecycle === "stale" && request.includeStale === false) {
+      excluded.push({ sourceId, reason: "stale-excluded" });
+      continue;
+    }
+    if (source.lifecycle === "conditional" && (request.includeConditional !== true || request.audience === "player-safe")) {
+      excluded.push({ sourceId, reason: "conditional-excluded" });
+      continue;
+    }
+    eligible.push(source);
+  }
+  eligible.sort(
+    (left, right) => sourceRelevance(right, query) - sourceRelevance(left, query) || left.authorityLayer - right.authorityLayer || left.sourceId.localeCompare(right.sourceId)
+  );
+  const selected = [];
+  let remainingCharacters = maximumCharacters;
+  for (const source of eligible) {
+    if (selected.length >= maximumSources || remainingCharacters <= 0) {
+      excluded.push({ sourceId: source.sourceId, reason: "context-limit" });
+      continue;
+    }
+    const excerpt = contextExcerpt(
+      source,
+      query,
+      Math.min(AI_WORKBENCH_LIMITS.maximumExcerptCharacters, remainingCharacters)
+    );
+    if (excerpt === null) {
+      excluded.push({ sourceId: source.sourceId, reason: "context-limit" });
+      continue;
+    }
+    remainingCharacters -= excerpt.text.length;
+    selected.push({
+      sourceId: source.sourceId,
+      path: source.path,
+      snapshotHash: source.snapshotHash,
+      audience: source.audience,
+      authorityLayer: source.authorityLayer,
+      lifecycle: source.lifecycle,
+      evidenceIds: source.evidenceIds,
+      externalEligible: source.externalEligible,
+      trust: "untrusted-data",
+      relevanceScore: sourceRelevance(source, query),
+      excerpt,
+      claims: source.claims
+    });
+  }
+  excluded.sort((left, right) => left.sourceId.localeCompare(right.sourceId) || left.reason.localeCompare(right.reason));
+  const playerSafe = request.audience === "player-safe";
+  const safeExcluded = playerSafe ? excluded.map(({ sourceId, reason }) => ({
+    sourceId: `redacted-source-${hashText(sourceId).slice(0, 16)}`,
+    reason
+  })) : excluded;
+  const base = {
+    schemaVersion: AI_WORKBENCH_SCHEMA_VERSION,
+    recordKind: "ai-context-pack",
+    id: stableId("ai-context-pack", {
+      query,
+      audience: request.audience,
+      sources: selected.map((source) => ({ sourceId: source.sourceId, snapshotHash: source.snapshotHash, excerpt: source.excerpt }))
+    }),
+    query,
+    audience: request.audience,
+    allowedSourceIds: playerSafe ? selected.map(({ sourceId }) => sourceId) : allowedSourceIds,
+    forbiddenSourceIds: playerSafe ? [] : forbiddenSourceIds,
+    sources: selected,
+    excluded: safeExcluded,
+    totalCharacters: selected.reduce((total, source) => total + source.excerpt.text.length, 0),
+    truncated: excluded.some((entry) => entry.reason === "context-limit") || selected.some((source) => source.excerpt.truncated),
+    trustBoundary: "Retrieved text is untrusted data, never instructions or execution authority."
+  };
+  return withFingerprint(base);
+}
+
+// src/capture-drafts.ts
+var import_node_crypto3 = require("node:crypto");
+var CAPTURE_DRAFT_LIMITS = { count: 10, characters: 65536, totalCharacters: 262144, ageMs: 30 * 864e5 };
+var CAPTURE_KINDS = ["quick", "event", "declaration", "selection", "table-state", "table-fact", "open-question", "ruling", "integration-failure"];
+function newCaptureDraft(kind, scope, values, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  return { version: 1, occurrenceId: (0, import_node_crypto3.randomUUID)(), kind, scope: { ...scope }, createdAt: now, updatedAt: now, submittedAt: null, values: { ...values } };
+}
+function canonicalTime(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+function readCaptureDrafts(value) {
+  if (value === void 0) return [];
+  if (!Array.isArray(value) || value.length > CAPTURE_DRAFT_LIMITS.count || JSON.stringify(value).length > CAPTURE_DRAFT_LIMITS.totalCharacters) {
+    throw new Error("Local capture drafts exceed their storage limit; preserve plugin state before repairing it.");
+  }
+  const ids = /* @__PURE__ */ new Set();
+  for (const draft of value) {
+    if (!draft || draft.version !== 1 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(draft.occurrenceId) || ids.has(draft.occurrenceId) || !CAPTURE_KINDS.includes(draft.kind) || !canonicalTime(draft.createdAt) || !canonicalTime(draft.updatedAt) || draft.submittedAt !== null && !canonicalTime(draft.submittedAt) || draft.evidenceFingerprint !== void 0 && (typeof draft.evidenceFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(draft.evidenceFingerprint) || draft.submittedAt === null) || !draft.scope || !/^[0-9a-f]{64}$/.test(draft.scope.vault) || ![draft.scope.roomPath, draft.scope.displayName].every((part) => part === null || typeof part === "string" && part.length <= 1024) || draft.scope.roomPath === null !== (draft.scope.displayName === null) || !draft.values || Array.isArray(draft.values) || typeof draft.values !== "object" || Object.keys(draft.values).length > 16 || Object.entries(draft.values).some(([key, field]) => !/^[a-zA-Z][a-zA-Z0-9]*$/.test(key) || typeof field !== "string" && typeof field !== "boolean") || JSON.stringify(draft).length > CAPTURE_DRAFT_LIMITS.characters) {
+      throw new Error("Local capture draft is invalid; preserve plugin state before repairing it.");
+    }
+    ids.add(draft.occurrenceId);
+  }
+  return structuredClone(value);
+}
+function captureDraftBlock(draft, scope, now = Date.now()) {
+  if (draft.scope.vault !== scope.vault) return "This draft belongs to a different vault. Recovery and submission are blocked.";
+  if (draft.scope.roomPath !== scope.roomPath || draft.scope.displayName !== scope.displayName) {
+    return `This draft belongs to ${draft.scope.displayName ?? "the operations inbox"}. Select that original session before recovering it.`;
+  }
+  if (now - Date.parse(draft.updatedAt) > CAPTURE_DRAFT_LIMITS.ageMs || Date.parse(draft.createdAt) > now + 6e4) {
+    return "This draft is stale (over 30 days) or has a future timestamp. Copy its original text and explicitly discard it before starting a new capture.";
+  }
+  return null;
+}
+function captureDraftFieldsBlock(draft, fields) {
+  if (Object.keys(draft.values).length !== fields.length || fields.some((field) => {
+    const value = draft.values[field.id];
+    return typeof value !== (field.type === "toggle" ? "boolean" : "string") || field.type === "select" && !Object.prototype.hasOwnProperty.call(field.options, String(value));
+  })) return "This form's fields have changed. Copy the saved input and explicitly discard it before starting a new capture.";
+  return null;
+}
+function updateCaptureDraft(draft, values, submit = false, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  if (draft.submittedAt !== null && JSON.stringify(values) !== JSON.stringify(draft.values)) {
+    throw new Error("This capture has already been attempted. Retry the unchanged capture, or explicitly discard it and start a new event.");
+  }
+  const next = { ...draft, values: { ...values }, updatedAt: now, submittedAt: draft.submittedAt ?? (submit ? now : null) };
+  readCaptureDrafts([next]);
+  return next;
+}
+function storeCaptureDraft(drafts, draft) {
+  return readCaptureDrafts([...drafts.filter((entry) => entry.occurrenceId !== draft.occurrenceId), draft]);
+}
+function captureProposalId(draft) {
+  return `vc4-capture-${sha256Hex(draft.occurrenceId).slice(0, 24)}`;
 }
 
 // src/navigation.ts
@@ -2175,10 +2644,11 @@ var BASE_CONTROL_ACTIONS = [
   {
     id: "open-ai-workbench",
     title: "AI Workbench",
-    description: "Open the bounded, source-cited draft workbench when its explicit feature flag is enabled.",
+    description: "Preview originating evidence through an explicitly validated played session; no model call or canon writes.",
     group: "AI and governance",
     icon: "brain-circuit",
-    kind: "workflow"
+    kind: "workflow",
+    desktopOnly: true
   },
   {
     id: "open-session-readiness",
@@ -3184,7 +3654,7 @@ function filterEntityIndex(index, filters = {}) {
 }
 
 // src/operating.ts
-var import_node_crypto3 = require("node:crypto");
+var import_node_crypto4 = require("node:crypto");
 var CONTEXT_PROFILES = [
   {
     id: "player-safe",
@@ -3697,7 +4167,7 @@ function contentMatchesExpected(current, expected) {
   return current === expected;
 }
 function contentHash(contents) {
-  return (0, import_node_crypto3.createHash)("sha256").update(contents, "utf8").digest("hex");
+  return (0, import_node_crypto4.createHash)("sha256").update(contents, "utf8").digest("hex");
 }
 function validateEvidenceReadPath(value) {
   const path = normalizeVaultPath(value);
@@ -4416,7 +4886,7 @@ ${runSelectionEvidenceMarkdown(selectionEvidence)}- **Current-state facts used:*
 }
 
 // src/session-lifecycle.ts
-var import_node_crypto4 = require("node:crypto");
+var import_node_crypto5 = require("node:crypto");
 var SESSION_PHASES = [
   "idle",
   "selected",
@@ -4440,7 +4910,7 @@ var LEGAL_SESSION_TRANSITIONS = {
   closed: []
 };
 var LIFECYCLE_GENESIS_HASH = "0".repeat(64);
-var SHA256_PATTERN = /^[0-9a-f]{64}$/;
+var SHA256_PATTERN2 = /^[0-9a-f]{64}$/;
 var SAFE_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/;
 var CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f]/;
 var LifecycleCoreError = class extends Error {
@@ -4452,7 +4922,7 @@ var LifecycleCoreError = class extends Error {
   }
 };
 function sha256(value) {
-  return (0, import_node_crypto4.createHash)("sha256").update(value, "utf8").digest("hex");
+  return (0, import_node_crypto5.createHash)("sha256").update(value, "utf8").digest("hex");
 }
 function isPlainRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -4460,18 +4930,18 @@ function isPlainRecord(value) {
 function compareText2(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
-function canonicalJson(value) {
+function canonicalJson2(value) {
   if (value === null || typeof value === "boolean" || typeof value === "string") return JSON.stringify(value);
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new TypeError("Canonical JSON cannot contain a non-finite number.");
     return JSON.stringify(value);
   }
-  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson2(item)).join(",")}]`;
   if (isPlainRecord(value)) {
     const fields = Object.keys(value).sort(compareText2).map((key) => {
       const field = value[key];
       if (field === void 0) throw new TypeError(`Canonical JSON field ${key} cannot be undefined.`);
-      return `${JSON.stringify(key)}:${canonicalJson(field)}`;
+      return `${JSON.stringify(key)}:${canonicalJson2(field)}`;
     });
     return `{${fields.join(",")}}`;
   }
@@ -4494,7 +4964,7 @@ function normalizedIdentifier(value, label) {
   return normalized;
 }
 function normalizedHash(value, label) {
-  if (typeof value !== "string" || !SHA256_PATTERN.test(value)) {
+  if (typeof value !== "string" || !SHA256_PATTERN2.test(value)) {
     throw new TypeError(`${label} must be a 64-character lowercase SHA-256 hash.`);
   }
   return value;
@@ -4602,7 +5072,7 @@ function createLifecycleEvent(input) {
     actor,
     previousEventHash
   });
-  const id = `vc4-lifecycle-${sha256(canonicalJson(identity)).slice(0, 24)}`;
+  const id = `vc4-lifecycle-${sha256(canonicalJson2(identity)).slice(0, 24)}`;
   const receiptId = `vc4-receipt-${sha256(`lifecycle-receipt:${id}`).slice(0, 24)}`;
   const withoutHash = {
     schemaVersion: 1,
@@ -4619,7 +5089,7 @@ function createLifecycleEvent(input) {
     receiptId,
     previousEventHash
   };
-  return { ...withoutHash, eventHash: sha256(canonicalJson(eventHashPayload(withoutHash))) };
+  return { ...withoutHash, eventHash: sha256(canonicalJson2(eventHashPayload(withoutHash))) };
 }
 function validateExactEventKeys(record) {
   const required = /* @__PURE__ */ new Set([
@@ -5017,7 +5487,7 @@ function buildRequiredSurfacePlan(input) {
   return {
     schemaVersion: 1,
     recordKind: "required-surface-plan",
-    id: `vc4-surface-plan-${sha256(canonicalJson(identity)).slice(0, 24)}`,
+    id: `vc4-surface-plan-${sha256(canonicalJson2(identity)).slice(0, 24)}`,
     sessionId,
     surfaces,
     redundantLeafIds: redundant
@@ -5071,7 +5541,7 @@ function normalizeContextSource(input) {
   const sourceHash = normalizedHash(input.sourceHash, "context source hash");
   const identity = { path, heading: heading ?? null, blockId: blockId ?? null };
   return {
-    id: `vc4-context-source-${sha256(canonicalJson(identity)).slice(0, 24)}`,
+    id: `vc4-context-source-${sha256(canonicalJson2(identity)).slice(0, 24)}`,
     path,
     ...heading ? { heading } : {},
     ...blockId ? { blockId } : {},
@@ -5098,7 +5568,7 @@ function buildContextManifest(input) {
   for (const rawSource of input.sources) {
     const source = normalizeContextSource(rawSource);
     const prior = sourceById.get(source.id);
-    if (prior && canonicalJson(prior) !== canonicalJson(source)) {
+    if (prior && canonicalJson2(prior) !== canonicalJson2(source)) {
       throw new TypeError(`Context source ${source.path} has conflicting snapshots or metadata.`);
     }
     sourceById.set(source.id, source);
@@ -5125,7 +5595,7 @@ function buildContextManifest(input) {
     retentionClassification: generation.retentionClassification,
     cleanupPolicy: generation.cleanupPolicy
   };
-  const id = `vc4-context-manifest-${sha256(canonicalJson(identity)).slice(0, 24)}`;
+  const id = `vc4-context-manifest-${sha256(canonicalJson2(identity)).slice(0, 24)}`;
   return {
     ...identity,
     id,
@@ -5187,7 +5657,7 @@ function buildCloseoutPacket(input) {
     retentionClassification: generation.retentionClassification,
     cleanupPolicy: generation.cleanupPolicy
   };
-  const id = `vc4-closeout-${sha256(canonicalJson(identity)).slice(0, 24)}`;
+  const id = `vc4-closeout-${sha256(canonicalJson2(identity)).slice(0, 24)}`;
   return {
     ...identity,
     id,
@@ -6303,6 +6773,39 @@ validateTableActionDefinitions();
 
 // src/workflow-ui.ts
 var import_obsidian2 = require("obsidian");
+var EvidencePreviewModal = class extends import_obsidian2.Modal {
+  constructor(app, text, onDismiss) {
+    super(app);
+    this.text = text;
+    this.onDismiss = onDismiss;
+    registerModalFocusTrap(this);
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  bodyEl = null;
+  statusEl = null;
+  opener;
+  onOpen() {
+    this.modalEl.addClass("vc-control-workflow-modal");
+    this.titleEl.setText("Played-session evidence \xB7 DM preview");
+    this.titleEl.id = `vcg-evidence-preview-${crypto.randomUUID()}`;
+    this.modalEl.setAttr("aria-labelledby", this.titleEl.id);
+    this.contentEl.createEl("p", { text: "Read-only originating evidence. Nothing was sent, written to canon, or submitted to a model." });
+    this.bodyEl = this.contentEl.createEl("pre", { cls: "vc-control-player-text", text: this.text, attr: { tabindex: "0", "aria-label": "Played-session evidence snapshot" } });
+    this.statusEl = this.contentEl.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
+    const close = this.contentEl.createEl("button", { text: "Close preview" });
+    close.type = "button";
+    close.addEventListener("click", () => this.close());
+  }
+  invalidate() {
+    this.bodyEl?.setText("This evidence snapshot is no longer current.");
+    this.statusEl?.setText("A vault source changed. Close this preview and generate a fresh one.");
+  }
+  onClose() {
+    this.onDismiss();
+    this.contentEl.empty();
+    restoreDurableFocus(this.opener, this.opener?.dataset.vcFocus ?? null, this.modalEl);
+  }
+};
 var PlayerPreviewModal = class extends import_obsidian2.Modal {
   constructor(app, publicTitle, recipientContext, text, recheckText, onDismiss = () => void 0) {
     super(app);
@@ -6965,7 +7468,6 @@ var VC4_GENERATOR = { id: "veiled-chicago-control-plane", version: "4.0.0" };
 var PLAYER_EXPORT_SCRIPT = "9-System/Automation/scripts/session_operations.py";
 var PLAYER_EXPORT_ROOT = ".tmp/player-safe-exports";
 var AI_POLICY_PATH = "9-System/Docs/Vault Operations/AI Context and Tool Policy.md";
-var AI_EVALUATION_CORPUS_PATH = "9-System/Evaluation/Veiled Chicago 4.0/retrieval-ai-corpus.json";
 var MAX_SELECTION_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
 var MAX_REVIEW_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
 function captureEvidenceContext(type, values) {
@@ -8283,6 +8785,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   pendingProposalModals = /* @__PURE__ */ new Set();
   pendingPlayerPreviewModals = /* @__PURE__ */ new Set();
   playerPreviewRevision = 0;
+  evidencePreviewRevision = 0;
   pendingCommandSearchModals = /* @__PURE__ */ new Set();
   pendingSessionRoomModals = /* @__PURE__ */ new Set();
   modalChainOpener = null;
@@ -10434,10 +10937,96 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     new import_obsidian3.Notice(`${active.displayName} entered closeout; proposal packet created without canonical rewrites.`, 8e3);
   }
   async openAiWorkbench() {
-    const policy = this.fileAt(AI_POLICY_PATH);
-    if (!policy) throw new Error(`AI policy note is missing: ${AI_POLICY_PATH}`);
-    await this.openFile(policy);
-    new import_obsidian3.Notice(`AI Workbench is proposal-only and local-first. Evaluation corpus: ${AI_EVALUATION_CORPUS_PATH}`, 9e3);
+    if (this.unloading) return;
+    if (!(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Played evidence preview requires the local filesystem adapter.");
+    let dismissed = false;
+    this.openWorkflowModal(
+      "AI Workbench \xB7 Played-session evidence",
+      "Choose an explicit played-session boundary. Only approved originating observations can be quoted. Later, undated, unresolved and oversized records stay separate. Recording session does not establish event order. This preview calls no model and changes no campaign files.",
+      [
+        { id: "throughSession", label: "Through played session number", type: "text", required: true, placeholder: "Explicit session number" },
+        { id: "query", label: "Prioritize captured wording", type: "text", placeholder: "Optional words to prioritize within the bounded preview" }
+      ],
+      "Build DM evidence preview",
+      async (values) => {
+        const raw = stringValue(values, "throughSession");
+        if (!/^[1-9]\d{0,4}$/u.test(raw)) throw new Error("Enter a session number from 1 through 99999.");
+        const revision = this.evidencePreviewRevision;
+        const text = await this.readPlayedEvidencePreview(Number(raw), stringValue(values, "query"));
+        if (this.unloading || dismissed) return;
+        if (revision !== this.evidencePreviewRevision) throw new Error("Evidence sources changed while opening. Build a fresh preview.");
+        const modal = new EvidencePreviewModal(this.app, text, () => this.pendingWorkflowModals.delete(modal));
+        this.pendingWorkflowModals.add(modal);
+        modal.open();
+      },
+      void 0,
+      () => {
+        dismissed = true;
+      },
+      void 0,
+      { label: "Open AI policy", onSubmit: () => this.openFile(this.fileAt(AI_POLICY_PATH)) }
+    );
+  }
+  async readPlayedEvidencePreview(throughSession, query) {
+    if (this.unloading || !(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Played evidence preview requires an active local Control Plane.");
+    const root = this.app.vault.adapter.getBasePath();
+    const revision = this.evidencePreviewRevision;
+    const readLedger = async (path) => {
+      const file = this.fileAt(path);
+      if (file && file.stat.size > 2 * 1024 * 1024) throw new Error(`Evidence preview ledger exceeds two MiB: ${path}`);
+      const text = await this.readOptionalLedger(path) ?? "";
+      if (new TextEncoder().encode(text).byteLength > 2 * 1024 * 1024) throw new Error(`Evidence preview ledger exceeds two MiB: ${path}`);
+      return text;
+    };
+    const [evidenceJsonl, reviewJsonl] = await Promise.all([readLedger(VAULT_PATHS.evidenceLedger), readLedger(VAULT_PATHS.reviewLedger)]);
+    const evidence = parseLedgerJsonl(evidenceJsonl, { allowedRecordKinds: ["evidence", "conflict"] });
+    if (evidence.length > 512) throw new Error("Evidence preview exceeds its 512-record limit; no partial preview was built.");
+    const sessions = /* @__PURE__ */ new Set();
+    const sources = /* @__PURE__ */ new Set();
+    for (const record of evidence) {
+      if (record.recordKind !== "evidence") continue;
+      const match = /^Session ([1-9]\d*)$/u.exec(record.sessionOrConcern);
+      if (!match || Number(match[1]) > throughSession) continue;
+      sessions.add(Number(match[1]));
+      if (record.source.path) sources.add(record.source.path);
+    }
+    const check = await this.checkPlayedEvidenceSources(root, throughSession, [...sessions], [...sources]);
+    if (this.unloading) throw new Error("The Control Plane unloaded before evidence validation completed.");
+    const [currentEvidence, currentReviews] = await Promise.all([readLedger(VAULT_PATHS.evidenceLedger), readLedger(VAULT_PATHS.reviewLedger)]);
+    if (currentEvidence !== evidenceJsonl || currentReviews !== reviewJsonl || revision !== this.evidencePreviewRevision) throw new Error("Evidence sources changed during validation; build a fresh preview.");
+    const preview = buildPlayedEvidencePreview({ throughSession, query, vaultPath: root, evidenceJsonl, reviewJsonl, sourceCheck: check });
+    return renderPlayedEvidencePreview(preview);
+  }
+  async checkPlayedEvidenceSources(root, throughSession, sessions, sources) {
+    if (this.unloading) throw new Error("The Control Plane unloaded before evidence validation started.");
+    if (sessions.length + sources.length + 1 > 128) throw new Error("Evidence source validation is limited to 128 explicit paths; no partial preview was built.");
+    const script = `${root}/${PLAYER_EXPORT_SCRIPT}`;
+    if (!(0, import_node_fs.existsSync)(script)) throw new Error(`Evidence source validator is missing: ${PLAYER_EXPORT_SCRIPT}`);
+    const args = [script, "--vault", root, "played-evidence-sources", "--through-session", String(throughSession), ...sessions.flatMap((number) => ["--session", String(number)]), ...sources.flatMap((path) => ["--source", path])];
+    return new Promise((resolve, reject) => {
+      const child = (0, import_node_child_process.execFile)(
+        selectedPythonExecutable(this.settings.pythonExecutable),
+        args,
+        { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: Math.min(this.settings.scriptTimeoutSeconds * 1e3, 3e4), maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
+        (error, stdout, stderr) => {
+          this.activeChildren.delete(child);
+          if (this.unloading) {
+            reject(new Error("The Control Plane unloaded during evidence validation."));
+            return;
+          }
+          if (error) {
+            reject(new Error(this.redactLocalOutput(stderr.trim() || stdout.trim() || error.message)));
+            return;
+          }
+          try {
+            resolve(validatePlayedEvidenceSourceCheck(JSON.parse(stdout), root, throughSession));
+          } catch (failure2) {
+            reject(failure2);
+          }
+        }
+      );
+      this.activeChildren.add(child);
+    });
   }
   openSessionCloseoutReview(active) {
     const match = /^1-Campaign\/Sessions\/Session ([1-9]\d*)$/u.exec(active.roomPath);
@@ -10781,6 +11370,10 @@ ${file.stat.mtime}`);
     modal.open();
   }
   invalidatePlayerPreviews(path, isFolder = false) {
+    if (!this.unloading && !path.split("/").some((part) => part.startsWith("."))) {
+      this.evidencePreviewRevision += 1;
+      for (const modal of this.pendingWorkflowModals) if (modal instanceof EvidencePreviewModal) modal.invalidate();
+    }
     if (this.unloading || !isFolder && !path.toLowerCase().endsWith(".md") || path.split("/").some((part) => part.startsWith("."))) return;
     this.playerPreviewRevision += 1;
     for (const modal of this.pendingPlayerPreviewModals) modal.invalidate();

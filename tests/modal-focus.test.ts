@@ -112,6 +112,6 @@ assert.equal(document.activeElement, background.element, "Closed modal cannot re
 
 const workflow = readFileSync("src/workflow-ui.ts", "utf8");
 const main = readFileSync("src/main.ts", "utf8");
-assert.equal(workflow.match(/registerModalFocusTrap\(this\)/g)?.length, 3, "Form, proposal and recipient-preview modals register the tested scope policy");
+assert.equal(workflow.match(/registerModalFocusTrap\(this\)/g)?.length, 4, "Form, proposal, recipient-preview and evidence-preview modals register the tested scope policy");
 assert.match(main, /class ConfirmActionModal[\s\S]*?super\(app\);\s*registerModalFocusTrap\(this\)/);
 console.log("modal-focus-tests PASS native Tab scope, forward/backward wrapping, hidden and dynamic controls, empty/closed modal behavior");
