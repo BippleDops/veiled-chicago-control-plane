@@ -46,6 +46,7 @@ export interface EntityIndexEntry {
   readonly status: string | null;
   readonly audience: string | null;
   readonly canonStatus: string | null;
+  readonly retrievalScope: string | null;
 }
 
 export interface EntityFacet<T extends string> {
@@ -240,7 +241,8 @@ export function buildEntityIndex(files: readonly CachedFrontmatterFile[]): reado
       tags,
       status: firstMetadataString(frontmatter, STATUS_FIELDS[type]),
       audience: metadataBadge(frontmatter, "audience"),
-      canonStatus: metadataBadge(frontmatter, "canon_status")
+      canonStatus: metadataBadge(frontmatter, "canon_status"),
+      retrievalScope: firstMetadataString(frontmatter, ["retrieval_scope"])
     });
   }
 

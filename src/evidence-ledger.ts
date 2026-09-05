@@ -48,6 +48,7 @@ export interface EvidenceRecord {
   readonly sourceSnapshotHash: string;
   readonly payloadVerbatim: string;
   readonly captureTimestamp: string;
+  readonly occurrenceId?: string;
   readonly disposition: "pending";
   readonly reviewStatus: "pending";
   readonly fingerprint: string;
@@ -422,7 +423,8 @@ function evidenceIdentity(record: Omit<EvidenceRecord, "id" | "captureTimestamp"
     sessionOrConcern: record.sessionOrConcern,
     source: record.source,
     sourceSnapshotHash: record.sourceSnapshotHash,
-    payloadVerbatim: record.payloadVerbatim
+    payloadVerbatim: record.payloadVerbatim,
+    ...(record.occurrenceId === undefined ? {} : { occurrenceId: record.occurrenceId })
   };
 }
 
@@ -464,6 +466,14 @@ export interface EvidenceRecordInput {
   readonly sourceSnapshotHash: string;
   readonly payloadVerbatim: string;
   readonly captureTimestamp: string;
+  readonly occurrenceId?: string;
+}
+
+function occurrenceIdentity(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) {
+    fail("occurrenceId must be a lowercase UUID.");
+  }
+  return value;
 }
 
 export function createEvidenceRecord(input: EvidenceRecordInput): EvidenceRecord {
@@ -484,6 +494,7 @@ export function createEvidenceRecord(input: EvidenceRecordInput): EvidenceRecord
     ),
     source: normalizeSource(input.source),
     sourceSnapshotHash: hashString(input.sourceSnapshotHash, "sourceSnapshotHash"),
+    ...(input.occurrenceId === undefined ? {} : { occurrenceId: occurrenceIdentity(input.occurrenceId) }),
     payloadVerbatim: boundedString(
       input.payloadVerbatim,
       "payloadVerbatim",
@@ -560,7 +571,7 @@ export function validateEvidenceRecord(value: unknown): EvidenceRecord {
     "disposition",
     "reviewStatus",
     "fingerprint"
-  ]);
+  ], ["occurrenceId"]);
   if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("evidence record schemaVersion must be 1.");
   if (object.recordKind !== "evidence") fail("evidence record recordKind must be evidence.");
   const evidenceType = literal(object.evidenceType, "evidenceType", EVIDENCE_TYPES);
@@ -581,6 +592,7 @@ export function validateEvidenceRecord(value: unknown): EvidenceRecord {
     ),
     source: validateSource(object.source),
     sourceSnapshotHash: hashString(object.sourceSnapshotHash, "sourceSnapshotHash"),
+    ...(Object.prototype.hasOwnProperty.call(object, "occurrenceId") ? { occurrenceId: occurrenceIdentity(object.occurrenceId) } : {}),
     payloadVerbatim: boundedString(
       object.payloadVerbatim,
       "payloadVerbatim",
@@ -1030,6 +1042,7 @@ function externalClaimIdentity(record: LedgerRecord): string {
   if (record.recordKind === "evidence" && record.evidenceType === "selection") {
     return `selection:${record.sessionOrConcern}`;
   }
+  if (record.recordKind === "evidence" && record.occurrenceId !== undefined) return `occurrence:${record.occurrenceId}`;
   if (record.recordKind === "proposal") {
     return `proposal:${record.targetPath}:${record.evidenceIds.join(",")}`;
   }

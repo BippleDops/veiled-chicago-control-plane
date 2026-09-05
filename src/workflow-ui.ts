@@ -41,6 +41,75 @@ export type WorkflowField =
 
 export type WorkflowValues = Record<string, string | boolean>;
 
+export interface WorkflowDraftHooks {
+  readonly description: () => string;
+  readonly recovery?: { readonly values: WorkflowValues; readonly blockedReason: string | null };
+  readonly frozen: () => boolean;
+  readonly onChange: (values: WorkflowValues) => Promise<void>;
+  readonly onDiscard: () => Promise<void>;
+}
+
+export class PlayerPreviewModal extends Modal {
+  private readonly opener: HTMLElement | null;
+  private closed = false;
+
+  constructor(
+    app: App,
+    private readonly publicTitle: string,
+    private readonly recipientContext: string,
+    private readonly text: string,
+    private readonly recheckText: () => Promise<string>
+  ) {
+    super(app);
+    registerModalFocusTrap(this);
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("vc-control-workflow-modal", "vc-control-player-preview");
+    this.titleEl.id = `vcg-player-preview-${crypto.randomUUID()}`;
+    this.titleEl.setText(this.publicTitle);
+    this.modalEl.setAttr("aria-labelledby", this.titleEl.id);
+    this.contentEl.createEl("p", { cls: "vc-control-workflow-intro", text: this.recipientContext });
+    this.contentEl.createEl("p", { text: "Only this preview is prepared for the whole party. Other Obsidian panes may contain DM material." });
+    // Text rendering keeps vault links, HTML and plugin instructions inert.
+    const body = this.contentEl.createEl("pre", {
+      cls: "vc-control-player-text",
+      text: this.text,
+      attr: { tabindex: "0", "aria-label": "Reviewed player text" }
+    });
+    const status = this.contentEl.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
+    const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
+    const close = actions.createEl("button", { text: "Close preview" });
+    close.type = "button";
+    close.addEventListener("click", () => this.close());
+    const copy = actions.createEl("button", { text: "Recheck and copy player text" });
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      if (copy.disabled) return;
+      copy.disabled = true;
+      status.setText("Checking current release status…");
+      try {
+        const text = await this.recheckText();
+        if (this.closed) return;
+        await navigator.clipboard.writeText(text);
+        status.setText("Reviewed player text copied. Nothing was sent.");
+      } catch {
+        if (!this.closed) status.setText("Copy blocked. Close this preview and check the operator workflow before generating a fresh preview.");
+      } finally {
+        if (!this.closed) copy.disabled = false;
+      }
+    });
+    window.setTimeout(() => { if (!this.closed) body.focus(); }, 0);
+  }
+
+  onClose(): void {
+    this.closed = true;
+    this.contentEl.empty();
+    restoreDurableFocus(this.opener, this.opener?.dataset.vcFocus ?? null, this.modalEl);
+  }
+}
+
 function restoreDurableFocus(
   opener: HTMLElement | null,
   focusKey: string | null,
@@ -63,12 +132,15 @@ function restoreDurableFocus(
 export class WorkflowFormModal extends Modal {
   private readonly opener: HTMLElement | null;
   private readonly openerFocusKey: string | null;
-  private readonly values: WorkflowValues = {};
+  private values: WorkflowValues = {};
   private readonly controls = new Map<string, HTMLElement>();
   private submitting = false;
   private errorEl: HTMLElement | null = null;
   private errorId = "";
   private submitButton: HTMLButtonElement | null = null;
+  private recoveryPending: boolean;
+  private draftStatus: HTMLElement | null = null;
+  private discardButton: HTMLButtonElement | null = null;
 
   constructor(
     app: App,
@@ -78,7 +150,8 @@ export class WorkflowFormModal extends Modal {
     private readonly submitLabel: string,
     private readonly onSubmit: (values: WorkflowValues) => Promise<void> | void,
     private readonly onDismiss: () => void = () => undefined,
-    focusOpener?: HTMLElement | null
+    focusOpener?: HTMLElement | null,
+    private readonly draft?: WorkflowDraftHooks
   ) {
     super(app);
     registerModalFocusTrap(this);
@@ -88,10 +161,13 @@ export class WorkflowFormModal extends Modal {
         : null
       : focusOpener;
     this.openerFocusKey = this.opener?.dataset.vcFocus ?? null;
+    this.recoveryPending = draft?.recovery !== undefined;
     for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
   }
 
   onOpen(): void {
+    this.contentEl.empty();
+    this.controls.clear();
     this.modalEl.addClass("vc-control-workflow-modal");
     const titleId = `vcg-workflow-title-${crypto.randomUUID()}`;
     const descriptionId = `vcg-workflow-description-${crypto.randomUUID()}`;
@@ -106,6 +182,38 @@ export class WorkflowFormModal extends Modal {
       cls: "vc-control-workflow-error",
       attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
     });
+
+    if (this.draft) {
+      this.contentEl.createEl("p", { text: this.draft.description() });
+      this.draftStatus = this.contentEl.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
+      if (this.recoveryPending && this.draft.recovery) {
+        this.contentEl.createEl("pre", { text: JSON.stringify(this.draft.recovery.values, null, 2) });
+        if (this.draft.recovery.blockedReason) this.showError(this.draft.recovery.blockedReason);
+        const recover = this.contentEl.createEl("button", { text: "Recover unfinished capture" });
+        recover.type = "button";
+        recover.disabled = this.draft.recovery.blockedReason !== null;
+        recover.addEventListener("click", () => {
+          this.values = { ...this.draft!.recovery!.values };
+          this.recoveryPending = false;
+          this.onOpen();
+        });
+      }
+      const discard = this.contentEl.createEl("button", { text: "Discard draft and start a new capture" });
+      this.discardButton = discard;
+      discard.type = "button";
+      discard.addEventListener("click", async () => {
+        discard.disabled = true;
+        try {
+          await this.draft!.onDiscard();
+          this.recoveryPending = false;
+          this.values = Object.fromEntries(this.fields.map((field) => [field.id, field.value ?? (field.type === "toggle" ? false : "")]));
+          this.onOpen();
+        } catch (error) {
+          this.showError(error instanceof Error ? error.message : String(error));
+          discard.disabled = false;
+        }
+      });
+    }
 
     for (const field of this.fields) {
       const setting = new Setting(this.contentEl).setName(`${field.label}${field.required ? " *" : ""}`);
@@ -162,13 +270,14 @@ export class WorkflowFormModal extends Modal {
     }
 
     const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
-    const cancel = actions.createEl("button", { text: "Cancel" });
+    const cancel = actions.createEl("button", { text: this.draft ? "Close and keep draft" : "Cancel" });
     cancel.type = "button";
     cancel.addEventListener("click", () => this.close());
     this.submitButton = actions.createEl("button", { cls: "mod-cta", text: this.submitLabel });
     this.submitButton.type = "button";
     this.submitButton.addEventListener("click", () => void this.submit());
-    window.setTimeout(() => this.modalEl.querySelector<HTMLInputElement>("input, textarea, select")?.focus(), 0);
+    this.refreshDraftState();
+    window.setTimeout(() => this.modalEl.querySelector<HTMLElement>(this.recoveryPending ? "button:not([disabled])" : "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])")?.focus(), 0);
   }
 
   onClose(): void {
@@ -184,7 +293,7 @@ export class WorkflowFormModal extends Modal {
   }
 
   private async submit(): Promise<void> {
-    if (this.submitting) return;
+    if (this.submitting || this.recoveryPending) return;
     const missing = this.fields.filter((field) => this.isMissing(field));
     if (missing.length > 0) {
       const message = `Required: ${missing.map((field) => field.label).join(", ")}.`;
@@ -196,6 +305,7 @@ export class WorkflowFormModal extends Modal {
     }
     this.submitting = true;
     if (this.submitButton) this.submitButton.disabled = true;
+    this.refreshDraftState();
     try {
       await this.onSubmit({ ...this.values });
       this.close();
@@ -210,6 +320,7 @@ export class WorkflowFormModal extends Modal {
     } finally {
       this.submitting = false;
       if (this.submitButton) this.submitButton.disabled = false;
+      this.refreshDraftState();
     }
   }
 
@@ -220,8 +331,34 @@ export class WorkflowFormModal extends Modal {
   }
 
   private updateValue(field: WorkflowField, value: string | boolean): void {
+    if (this.recoveryPending || this.draft?.frozen()) return;
     this.values[field.id] = value;
     if (!this.isMissing(field)) this.clearInvalid(field.id);
+    if (this.draft) {
+      this.draftStatus?.setText("Saving local unfinished capture…");
+      void this.draft.onChange({ ...this.values }).then(() => {
+        this.draftStatus?.setText("Unfinished capture saved locally. Close keeps it; reopening requires explicit recovery.");
+      }).catch((error: unknown) => {
+        const message = `Draft was not saved: ${error instanceof Error ? error.message : String(error)}`;
+        this.showError(message);
+        new Notice(message, 10000);
+      });
+    }
+  }
+
+  private refreshDraftState(): void {
+    if (!this.draft) return;
+    const frozen = this.draft.frozen();
+    if (this.discardButton) this.discardButton.disabled = this.submitting;
+    for (const control of this.controls.values()) {
+      if (this.recoveryPending || frozen || this.submitting) control.setAttr("disabled", "");
+      else control.removeAttribute("disabled");
+    }
+    if (this.submitButton) {
+      this.submitButton.disabled = this.recoveryPending || this.submitting;
+      this.submitButton.setText(frozen ? "Retry unchanged capture" : this.submitLabel);
+    }
+    if (frozen && !this.recoveryPending) this.draftStatus?.setText("This capture was attempted. Values are locked so Retry reuses the same event. Discard explicitly starts a different event.");
   }
 
   private isMissing(field: WorkflowField): boolean {

@@ -108,7 +108,7 @@
 .vc-control-block-host :is(button, input, select, textarea, a, summary):focus-visible,
 .vc-control-settings :is(button, input, select, textarea, a, summary):focus-visible,
 .vc-control-confirm-modal :is(button, input, select, textarea, a, summary):focus-visible,
-.vc-control-workflow-modal :is(button, input, select, textarea, a, summary):focus-visible,
+.vc-control-workflow-modal :is(button, input, select, textarea, a, summary, pre[tabindex]):focus-visible,
 .vc-control-proposal-modal :is(button, input, select, textarea, a, summary, pre[tabindex]):focus-visible,
 .vc-control-run-list pre[tabindex]:focus-visible,
 .vc-control-command-modal :is(button, input, select, textarea, a, summary):focus-visible,
@@ -588,6 +588,21 @@
 
 .vc-control-workflow-error[hidden] {
   display: none;
+}
+
+.vc-control-player-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 55vh;
+  overflow: auto;
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+}
+
+.vc-control-execution-target {
+  overflow-wrap: anywhere;
+  font-size: var(--font-smaller);
+  color: var(--text-muted);
 }
 
 .vc-control-workflow-modal textarea {

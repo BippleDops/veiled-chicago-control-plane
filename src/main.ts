@@ -20,6 +20,20 @@ import {
 } from "obsidian";
 import { execFile, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { hostname } from "node:os";
+import {
+  captureDraftBlock,
+  captureDraftFieldsBlock,
+  captureProposalId,
+  newCaptureDraft,
+  readCaptureDrafts,
+  storeCaptureDraft,
+  updateCaptureDraft,
+  type CaptureDraft,
+  type CaptureKind,
+  type CaptureScope
+} from "./capture-drafts";
 
 import {
   ACTION_BY_ID,
@@ -133,10 +147,12 @@ import {
   type TableEntityType
 } from "./table-operations";
 import {
+  PlayerPreviewModal,
   ProposalReviewModal,
   WorkflowFormModal,
   type WorkflowField,
-  type WorkflowValues
+  type WorkflowValues,
+  type WorkflowDraftHooks
 } from "./workflow-ui";
 import { sessionControlRoomPath, VAULT_PATHS } from "./paths";
 import {
@@ -216,10 +232,13 @@ interface PlayerExportReceipt {
   readonly deterministic_filename: string;
   readonly audience: "players";
   readonly canon_status: "reviewed-source-preview";
+  readonly public_title: string;
+  readonly recipient_context: "Whole party · local preview";
 }
 
 interface ControlPlaneSettings {
   automationEnabled: boolean;
+  pythonExecutable: string;
   evidenceLedgerEnabled: boolean;
   sessionLifecycleEnabled: boolean;
   tableOperationsEnabled: boolean;
@@ -244,6 +263,7 @@ interface ControlPlaneSettings {
   recentRuns: RunRecord[];
   recentTransactions: TransactionRecord[];
   proposalReplayIds: string[];
+  captureDrafts: unknown;
 }
 
 interface RunRecord {
@@ -304,6 +324,7 @@ interface PluginManagerCompat {
 
 const DEFAULT_SETTINGS: ControlPlaneSettings = {
   automationEnabled: false,
+  pythonExecutable: "",
   evidenceLedgerEnabled: true,
   sessionLifecycleEnabled: true,
   tableOperationsEnabled: true,
@@ -327,11 +348,27 @@ const DEFAULT_SETTINGS: ControlPlaneSettings = {
   recentActions: [],
   recentRuns: [],
   recentTransactions: [],
+  captureDrafts: [],
   proposalReplayIds: []
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function isValidPythonExecutable(value: string): boolean {
+  return value === "" || (value.length <= 4096 && isAbsolute(value) && !/[\r\n\0]/u.test(value));
+}
+
+function selectedPythonExecutable(configured?: string): string {
+  const value = configured?.trim() ?? "";
+  if (value) {
+    if (!isValidPythonExecutable(value) || !existsSync(value)) {
+      throw new Error("The configured Python executable is unavailable. Review the absolute path in Control Plane settings.");
+    }
+    return value;
+  }
+  return process.env.PYTHON_BIN || (existsSync("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
 }
 
 function wikilinkTarget(value: unknown): string | null {
@@ -1287,7 +1324,12 @@ class ControlPlaneView extends ItemView {
       results.empty();
       results.toggleClass("is-empty", filtered.items.length === 0);
       if (filtered.items.length === 0) {
-        results.createEl("li", { text: "No indexed entity matches the current fixed filters." });
+        const empty = results.createEl("li", { text: "No indexed entity matches the current fixed filters. This lookup does not establish an answer or a new campaign fact." });
+        const routes = empty.createDiv({ cls: "vc-control-router-actions" });
+        const gaps = routes.createEl("button", { text: "Open recorded campaign gaps", type: "button" });
+        gaps.addEventListener("click", () => void this.plugin.openLookupGaps());
+        const broader = routes.createEl("button", { text: "Open scoped Quick Search", type: "button" });
+        broader.addEventListener("click", () => void this.plugin.executeAction("open-quick-search", "view"));
       } else {
         for (const entry of filtered.items) this.renderEntityResult(results, entry);
       }
@@ -1334,7 +1376,8 @@ class ControlPlaneView extends ItemView {
     badges.createSpan({ cls: "vc-control-entity-badge", text: entry.type.toUpperCase() });
     if (entry.status) badges.createSpan({ cls: "vc-control-entity-badge", text: entry.status });
     if (entry.audience) badges.createSpan({ cls: "vc-control-entity-badge", text: `AUDIENCE ${entry.audience}` });
-    if (entry.canonStatus) badges.createSpan({ cls: "vc-control-entity-badge", text: `CANON ${entry.canonStatus}` });
+    badges.createSpan({ cls: "vc-control-entity-badge", text: `CANON ${entry.canonStatus ?? "unclassified"}` });
+    badges.createSpan({ cls: "vc-control-entity-badge", text: `RETRIEVAL ${entry.retrievalScope ?? "unclassified"}` });
     button.addEventListener("click", () => void this.plugin.openEntityPath(entry.path));
   }
 
@@ -1377,7 +1420,8 @@ class ControlPlaneView extends ItemView {
     });
     const heading = section.createDiv({ cls: "vc-control-section-heading" });
     heading.createEl("h2", { text: "Recent automation" });
-    heading.createSpan({ text: "Local; vault path redacted" });
+    heading.createSpan({ text: "Local; output paths redacted" });
+    section.createEl("p", { cls: "vc-control-execution-target", text: `Target: ${this.plugin.executionTarget()}` });
 
     if (this.plugin.settings.recentRuns.length === 0) {
       section.createEl("p", {
@@ -1661,6 +1705,30 @@ class ControlPlaneSettingTab extends PluginSettingTab {
         })
       );
 
+    const pythonSetting = new Setting(containerEl)
+      .setName("Python executable")
+      .setDesc("Optional absolute path to this computer’s isolated Python environment. Used by maintenance, player previews and closeout verification. Blank uses PYTHON_BIN, then the available platform default.");
+    const pythonErrorId = `vc-control-python-error-${crypto.randomUUID()}`;
+    const pythonError = pythonSetting.descEl.createDiv({
+      cls: "vc-control-setting-error",
+      attr: { id: pythonErrorId, role: "status", "aria-live": "polite" }
+    });
+    pythonSetting.addText((text) => {
+      text.inputEl.setAttr("aria-describedby", pythonErrorId);
+      const validate = (value: string): boolean => {
+        const valid = isValidPythonExecutable(value.trim()) && (!value.trim() || existsSync(value.trim()));
+        setFieldValidation(text.inputEl, pythonError, valid, "Enter an existing absolute executable path, or leave blank for the default.");
+        return valid;
+      };
+      text.setPlaceholder("/absolute/path/to/venv/bin/python3").setValue(this.plugin.settings.pythonExecutable).onChange(async (value) => {
+        if (validate(value)) {
+          this.plugin.settings.pythonExecutable = value.trim();
+          await this.plugin.saveSettings();
+        }
+      });
+      validate(this.plugin.settings.pythonExecutable);
+    });
+
     new Setting(containerEl)
       .setName("Confirm process actions")
       .setDesc("Require an in-app confirmation before starting or stopping the local map server.")
@@ -1754,6 +1822,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
   private refreshTimer: number | null = null;
   private statusButton: HTMLButtonElement | null = null;
   private unloading = false;
+  private settingsSaveQueue: Promise<void> = Promise.resolve();
+  private readonly openCaptureKinds = new Set<CaptureKind>();
 
   async onload(): Promise<void> {
     this.unloading = false;
@@ -1903,6 +1973,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     this.settings = {
       automationEnabled:
         typeof saved.automationEnabled === "boolean" ? saved.automationEnabled : DEFAULT_SETTINGS.automationEnabled,
+      pythonExecutable: typeof saved.pythonExecutable === "string" ? saved.pythonExecutable : DEFAULT_SETTINGS.pythonExecutable,
       evidenceLedgerEnabled:
         typeof saved.evidenceLedgerEnabled === "boolean"
           ? saved.evidenceLedgerEnabled
@@ -1959,6 +2030,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         output: this.redactLocalOutput(run.output).slice(-outputLimit)
       })),
       recentTransactions: recentTransactions.slice(0, 12),
+      captureDrafts: saved.captureDrafts ?? [],
       proposalReplayIds: Array.isArray(saved.proposalReplayIds)
         ? saved.proposalReplayIds
             .filter(
@@ -1973,7 +2045,17 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+    const snapshot = structuredClone(this.settings);
+    const saved = this.settingsSaveQueue.then(() => this.saveData(snapshot));
+    this.settingsSaveQueue = saved.catch(() => undefined);
+    await saved;
+  }
+
+  executionTarget(): string {
+    const adapter = this.app.vault.adapter;
+    return adapter instanceof FileSystemAdapter
+      ? `${hostname()} · ${adapter.getBasePath()}`
+      : "No verified local filesystem target";
   }
 
   async activateView(section?: string): Promise<void> {
@@ -2102,6 +2184,16 @@ export default class VeiledChicagoControlPlane extends Plugin {
     }
     try {
       await this.openFile(this.fileAt(path));
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : String(error), 7000);
+    }
+  }
+
+  async openLookupGaps(): Promise<void> {
+    try {
+      const file = this.fileAt(VAULT_PATHS.campaignGaps);
+      if (!file) throw new Error("The recorded campaign gap register is unavailable. Use scoped Quick Search to inspect the existing sources.");
+      await this.app.workspace.openLinkText(`${file.path}#Exact gap register`, "", false);
     } catch (error) {
       new Notice(error instanceof Error ? error.message : String(error), 7000);
     }
@@ -2378,7 +2470,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       let modal: ConfirmActionModal;
       modal = new ConfirmActionModal(
         this.app,
-        action.confirm,
+        `${action.confirm} Target: ${this.executionTarget()}`,
         () => {
           if (this.unloading) return;
           const currentSourceBlock = this.sourceBlockReason(action, source);
@@ -2809,18 +2901,19 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private openQuickCapture(): void {
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "quick", null,
       "Quick capture",
       "Capture goes to the operations inbox as a timestamped candidate, never directly to canon.",
       [{ id: "text", label: "Capture", type: "textarea", required: true, placeholder: "Observation, question, correction, or idea" }],
       "Review proposal",
-      (values) => {
-        this.reviewProposal(
+      async (values, draft) => {
+        return this.reviewCaptureProposal(
           buildQuickCaptureProposal({
             text: stringValue(values, "text"),
-            timestamp: new Date().toISOString(),
-            proposalId: this.proposalId("capture")
-          })
+            timestamp: draft.submittedAt!,
+            proposalId: captureProposalId(draft)
+          }), draft
         );
       }
     );
@@ -2835,7 +2928,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
 
   private openEvidenceCapture(config: EvidenceCaptureConfig): void {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      config.evidenceType, active,
       config.title,
       config.description,
       [
@@ -2857,11 +2951,11 @@ export default class VeiledChicagoControlPlane extends Plugin {
         }
       ],
       "Capture evidence",
-      async (values) => {
+      async (values, draft) => {
         const payload = `${config.payloadPrefix ?? ""}${stringValue(values, "payload")}`;
         const audience = stringValue(values, "audience");
         if (!isAudience(audience)) throw new Error("Evidence audience must be dm, players, or both.");
-        const timestamp = new Date().toISOString();
+        const timestamp = draft.submittedAt!;
         const record = createEvidenceRecord({
           evidenceType: config.evidenceType,
           authorityMode: config.authorityMode,
@@ -2871,8 +2965,10 @@ export default class VeiledChicagoControlPlane extends Plugin {
           source: { runtimeOrigin: config.runtimeOrigin },
           sourceSnapshotHash: sha256Hex(payload),
           payloadVerbatim: payload,
-          captureTimestamp: timestamp
+          captureTimestamp: timestamp,
+          occurrenceId: draft.occurrenceId
         });
+        await this.pinCaptureEvidence(draft, record);
         const [evidenceJsonl, receiptJsonl] = await Promise.all([
           this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
           this.readOptionalLedger(VAULT_PATHS.receiptLedger)
@@ -2884,14 +2980,15 @@ export default class VeiledChicagoControlPlane extends Plugin {
           receiptActor: stringValue(values, "actor"),
           timestamp
         });
-        await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`);
+        await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`, () => this.assertCaptureScope(draft));
       }
     );
   }
 
   private openSelectionEvidenceCapture(): void {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "selection", active,
       "Capture selection evidence",
       "Choose exactly one authority mode. Player declarations are recorded verbatim; DM live-handoff mode reads the exact Current State selection and never fabricates player intent.",
       [
@@ -2924,13 +3021,13 @@ export default class VeiledChicagoControlPlane extends Plugin {
         }
       ],
       "Capture selection evidence",
-      async (values) => {
+      async (values, draft) => {
         const mode = stringValue(values, "mode");
         if (mode !== "player-declaration" && mode !== "dm-selection-live-handoff") {
           throw new Error("Selection authority must be player-declaration or dm-selection-live-handoff.");
         }
         const actor = stringValue(values, "actor");
-        const timestamp = new Date().toISOString();
+        const timestamp = draft.submittedAt!;
         let record: EvidenceRecord;
         let sourceEvidencePath: string | null = null;
         if (mode === "player-declaration") {
@@ -2956,7 +3053,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
           const metadata = asRecord(this.app.metadataCache.getFileCache(currentState)?.frontmatter);
           const deployment = frontmatterField(contents, "deployment_mode") ?? (typeof metadata.deployment_mode === "string" ? metadata.deployment_mode.trim() : "");
           const selectedLead = frontmatterField(contents, "selected_lead") ?? (typeof metadata.selected_lead === "string" ? metadata.selected_lead.trim() : "");
-          const nextSession = parseExplicitNextSession(frontmatterField(contents, "next_session") ?? metadata.next_session);
+          const rawNextSession = frontmatterField(contents, "next_session");
+          const nextSession = parseExplicitNextSession(rawNextSession === null ? metadata.next_session : /^[1-9]\d*$/.test(rawNextSession) ? Number(rawNextSession) : null);
           if (deployment !== "dm-selected-from-live-handoff") {
             throw new Error("Current State deployment_mode is not the exact dm-selected-from-live-handoff authority.");
           }
@@ -2977,6 +3075,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
             captureTimestamp: timestamp
           });
         }
+        await this.pinCaptureEvidence(draft, record);
         const [evidenceJsonl, receiptJsonl] = await Promise.all([
           this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
           this.readOptionalLedger(VAULT_PATHS.receiptLedger)
@@ -3000,7 +3099,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
             }
           : plan.proposal;
         validateProposal(proposal);
-        await this.executeCandidateProposal(proposal);
+        await this.executeCandidateProposal(proposal, () => this.assertCaptureScope(draft));
       }
     );
   }
@@ -3257,7 +3356,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
 
   private openDeclarationCapture(): void {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "declaration", active,
       "Record player declaration",
       "Record exact player wording. Corrections append new evidence and do not replace the original.",
       [
@@ -3279,17 +3379,17 @@ export default class VeiledChicagoControlPlane extends Plugin {
         }
       ],
       "Review evidence append",
-      (values) => {
-        this.reviewProposal(
+      async (values, draft) => {
+        return this.reviewCaptureProposal(
           buildDeclarationProposal({
             roomPath: active.roomPath,
             displayName: active.displayName,
             wording: stringValue(values, "wording"),
             speaker: stringValue(values, "speaker"),
             disposition: stringValue(values, "disposition"),
-            timestamp: new Date().toISOString(),
-            proposalId: this.proposalId("declaration")
-          })
+            timestamp: draft.submittedAt!,
+            proposalId: captureProposalId(draft)
+          }), draft
         );
       }
     );
@@ -3375,7 +3475,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
 
   private openEventCapture(): void {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "event", active,
       "Capture live event",
       "Events enter the append-only table log as sourced candidates. They do not update canonical owners.",
       [
@@ -3400,12 +3501,12 @@ export default class VeiledChicagoControlPlane extends Plugin {
         }
       ],
       "Review event append",
-      (values) => {
+      async (values, draft) => {
         const status = stringValue(values, "status");
         const audience = stringValue(values, "audience");
         if (!isEventStatus(status)) throw new Error("Invalid event status.");
         if (!isAudience(audience)) throw new Error("Invalid event audience.");
-        this.reviewProposal(
+        return this.reviewCaptureProposal(
           buildEventProposal({
             roomPath: active.roomPath,
             displayName: active.displayName,
@@ -3414,9 +3515,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
             evidence: stringValue(values, "evidence"),
             status,
             audience,
-            timestamp: new Date().toISOString(),
-            proposalId: this.proposalId("event")
-          })
+            timestamp: draft.submittedAt!,
+            proposalId: captureProposalId(draft)
+          }), draft
         );
       }
     );
@@ -3940,7 +4041,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     const root = adapter.getBasePath();
     const script = `${root}/9-System/Apps/veiled-chicago-control-plane/scripts/verify-session-closeout.py`;
     if (!existsSync(script)) throw new Error("The maintained closeout verification bridge is missing from the vault mirror.");
-    const python = process.env.PYTHON_BIN || (existsSync("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
+    const python = selectedPythonExecutable(this.settings.pythonExecutable);
     const output = await new Promise<string>((resolve, reject) => {
       const child = execFile(python, [script, "--vault", root, "--receipt", receiptPath, "--session", String(session), "--room", active.roomPath],
         { cwd: root, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: this.settings.scriptTimeoutSeconds * 1000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" },
@@ -4128,7 +4229,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
 
   private openTableStateCapture(defaultKind?: string): void {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "table-state", active,
       "Record condition, damage, or custody",
       "Capture one explicit subject-state observation. The record remains evidence and emits one receipt; it does not rewrite an entity owner.",
       [
@@ -4138,15 +4240,16 @@ export default class VeiledChicagoControlPlane extends Plugin {
         { id: "value", label: "Verbatim state", type: "textarea", required: true }
       ],
       "Capture state evidence",
-      async (values) => {
+      async (values, draft) => {
         const kind = stringValue(values, "kind");
         if (kind !== "condition" && kind !== "damage" && kind !== "custody") throw new Error("State kind is invalid.");
         const subject = stringValue(values, "subject");
         const payload = `${kind}; subject=${subject}; ${stringValue(values, "value")}`;
-        const timestamp = new Date().toISOString();
-        const record = createEvidenceRecord({ evidenceType: "table-fact", authorityMode: "played-observation", audience: "dm", actor: stringValue(values, "actor"), sessionOrConcern: active.displayName, source: { runtimeOrigin: "control-plane:table-state" }, sourceSnapshotHash: sha256Hex(payload), payloadVerbatim: payload, captureTimestamp: timestamp });
+        const timestamp = draft.submittedAt!;
+        const record = createEvidenceRecord({ evidenceType: "table-fact", authorityMode: "played-observation", audience: "dm", actor: stringValue(values, "actor"), sessionOrConcern: active.displayName, source: { runtimeOrigin: "control-plane:table-state" }, sourceSnapshotHash: sha256Hex(payload), payloadVerbatim: payload, captureTimestamp: timestamp, occurrenceId: draft.occurrenceId });
+        await this.pinCaptureEvidence(draft, record);
         const plan = buildCaptureEvidenceMutation({ record, currentEvidenceJsonl: await this.readOptionalLedger(VAULT_PATHS.evidenceLedger), currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger), receiptActor: stringValue(values, "actor"), timestamp });
-        await this.executeLedgerMutationPlan(plan, `Record ${kind} ${record.id}`);
+        await this.executeLedgerMutationPlan(plan, `Record ${kind} ${record.id}`, () => this.assertCaptureScope(draft));
       }
     );
   }
@@ -4209,14 +4312,32 @@ export default class VeiledChicagoControlPlane extends Plugin {
           resultHash: receipt.rendered_sha256,
           actor: "DM"
         });
-        if (mode === "reveal") {
-          await this.openFile(source);
-          new Notice(`Player-safe preview verified; reviewed handout opened: ${source.path}.`, 8000);
-        } else {
-          new Notice(`Player-safe preview generated and receipt verified for ${source.path}.`, 8000);
-        }
+        await this.openPlayerPreview(source, receipt);
       }
     );
+  }
+
+  private async readPlayerPreview(receipt: PlayerExportReceipt): Promise<string> {
+    const path = `${PLAYER_EXPORT_ROOT}/${receipt.deterministic_filename}`;
+    const rendered = await this.app.vault.adapter.read(path);
+    if (contentHash(rendered) !== receipt.rendered_sha256) throw new Error("The verified player preview changed. Generate a fresh preview.");
+    const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/u.exec(rendered);
+    if (!header) throw new Error("The player preview has no public metadata header.");
+    return rendered.slice(header[0].length).trim();
+  }
+
+  private async openPlayerPreview(source: TFile, receipt: PlayerExportReceipt): Promise<void> {
+    const text = await this.readPlayerPreview(receipt);
+    new PlayerPreviewModal(this.app, receipt.public_title, receipt.recipient_context, text, async () => {
+      try {
+        const fresh = await this.runPlayerExport(source);
+        if (fresh.rendered_sha256 !== receipt.rendered_sha256) throw new Error("Preview changed");
+        return await this.readPlayerPreview(fresh);
+      } catch {
+        // Exporter errors can contain private source paths; keep them off the recipient surface.
+        throw new Error("Release recheck failed or this preview changed. Close it and generate a fresh preview from the operator workflow.");
+      }
+    }).open();
   }
 
   private async runPlayerExport(source: TFile): Promise<PlayerExportReceipt> {
@@ -4224,9 +4345,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
     const adapter = this.app.vault.adapter;
     const root = adapter.getBasePath();
     const sourceHash = contentHash(await this.app.vault.read(source));
-    const safeStem = source.basename.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-    if (!safeStem) throw new Error("The selected handout has no safe deterministic filename stem.");
-    const outputPath = `${PLAYER_EXPORT_ROOT}/${safeStem}-player-preview.md`;
+    const filename = `handout-${sourceHash.slice(0, 12)}-player-preview.md`;
+    const outputPath = `${PLAYER_EXPORT_ROOT}/${filename}`;
     const receiptPath = `${outputPath}.receipt.json`;
     const validateReceipt = async (): Promise<PlayerExportReceipt | null> => {
       if (!(await adapter.exists(receiptPath))) return null;
@@ -4237,7 +4357,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
         throw new Error(`Player export receipt is malformed: ${receiptPath}`);
       }
       const value = asRecord(parsed);
-      if (value.schema_version !== 1 || value.artifact_type !== "player-safe-preview" || value.preview_only !== true || value.source_path !== source.path || value.source_sha256 !== sourceHash || typeof value.rendered_sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.rendered_sha256 as string) || typeof value.deterministic_filename !== "string" || value.audience !== "players" || value.canon_status !== "reviewed-source-preview") {
+      if (value.schema_version !== 1 || value.artifact_type !== "player-safe-preview" || value.preview_only !== true || value.source_path !== source.path || value.source_sha256 !== sourceHash || typeof value.rendered_sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.rendered_sha256 as string) || value.deterministic_filename !== filename || value.audience !== "players" || value.canon_status !== "reviewed-source-preview" || typeof value.public_title !== "string" || !value.public_title.trim() || value.public_title.length > 200 || /[\u0000-\u001f\u007f]/u.test(value.public_title) || value.recipient_context !== "Whole party · local preview") {
         throw new Error(`Player export receipt failed its structural or source-hash contract: ${receiptPath}`);
       }
       if (!(await adapter.exists(outputPath)) || contentHash(await adapter.read(outputPath)) !== value.rendered_sha256) {
@@ -4251,7 +4371,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     // Rebuild each preview so linked-source release and audience changes are revalidated.
     const scriptPath = `${root}/${PLAYER_EXPORT_SCRIPT}`;
     if (!existsSync(scriptPath)) throw new Error(`Player export script is missing: ${PLAYER_EXPORT_SCRIPT}`);
-    const python = process.env.PYTHON_BIN || (existsSync("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
+    const python = selectedPythonExecutable(this.settings.pythonExecutable);
     await new Promise<void>((resolve, reject) => {
       let child: ChildProcess;
       child = execFile(
@@ -4304,21 +4424,22 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return receipt;
   }
 
-  private async executeLedgerMutationPlan(plan: LedgerMutationPlan, label: string): Promise<void> {
+  private async executeLedgerMutationPlan(plan: LedgerMutationPlan, label: string, beforeWrite?: () => void): Promise<void> {
+    beforeWrite?.();
     if (plan.status === "duplicate") {
       new Notice(`${label}: duplicate or already-recorded conflict; no write was made.`, 7000);
       this.announceToViews(`${label}: no-op; duplicate evidence was not written.`);
       return;
     }
     if (!plan.proposal) throw new Error(`${label} did not compile a reviewed append proposal.`);
-    await this.executeCandidateProposal(plan.proposal);
+    await this.executeCandidateProposal(plan.proposal, beforeWrite);
     if (plan.status === "conflict") {
       new Notice(`${label}: conflict recorded and downstream authority remains blocked.`, 10000);
       this.announceToViews(`${label}: conflict recorded; no canon unlock occurred.`);
     }
   }
 
-  private async executeCandidateProposal(proposal: MutationProposal): Promise<void> {
+  private async executeCandidateProposal(proposal: MutationProposal, beforeWrite?: () => void): Promise<void> {
     const capture = async (path: string): Promise<ReturnType<typeof buildTargetBaseline>> => {
       const target = this.app.vault.getAbstractFileByPath(path);
       if (target instanceof TFolder) return buildTargetBaseline(path, "folder", null, null, null);
@@ -4332,7 +4453,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     ]);
     const reviewed: ReviewedMutationProposal = { ...proposal, targetBaselines, evidenceBaselines };
     validateReviewedProposal(reviewed);
-    await this.executeReviewedProposal(reviewed);
+    await this.executeReviewedProposal(reviewed, beforeWrite);
   }
 
   private requireActiveSession(): { roomPath: string; displayName: string } {
@@ -4341,7 +4462,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return active;
   }
 
-  private reviewProposal(proposal: MutationProposal, beforeExecute?: () => Promise<void>): void {
+  private reviewProposal(proposal: MutationProposal, beforeExecute?: () => Promise<void>, afterExecute?: () => Promise<void>): void {
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: ProposalReviewModal;
     modal = new ProposalReviewModal(
@@ -4350,6 +4471,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       async (reviewed) => {
         await beforeExecute?.();
         await this.executeReviewedProposal(reviewed);
+        await afterExecute?.();
       },
       () => this.pendingProposalModals.delete(modal),
       focusOpener
@@ -4358,19 +4480,116 @@ export default class VeiledChicagoControlPlane extends Plugin {
     modal.open();
   }
 
+  private captureScope(active: SessionRoomChoice | null): CaptureScope {
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof FileSystemAdapter)) throw new Error("Local capture recovery requires this vault's filesystem identity.");
+    return { vault: sha256Hex(adapter.getBasePath()), roomPath: active?.roomPath ?? null, displayName: active?.displayName ?? null };
+  }
+
+  private assertCaptureScope(draft: CaptureDraft): void {
+    const scope = this.captureScope(draft.kind === "quick" ? null : this.activeSession());
+    const blocked = captureDraftBlock(draft, scope);
+    if (blocked) throw new Error(blocked);
+  }
+
+  private async completeCapture(draft: CaptureDraft): Promise<void> {
+    this.settings.captureDrafts = readCaptureDrafts(this.settings.captureDrafts).filter((entry) => entry.occurrenceId !== draft.occurrenceId);
+    await this.saveSettings();
+  }
+
+  private async pinCaptureEvidence(draft: CaptureDraft, record: EvidenceRecord): Promise<void> {
+    const drafts = readCaptureDrafts(this.settings.captureDrafts);
+    const saved = drafts.find((entry) => entry.occurrenceId === draft.occurrenceId);
+    if (!saved) throw new Error("The unfinished capture is no longer available. Reopen the capture form.");
+    if (saved.evidenceFingerprint !== undefined && saved.evidenceFingerprint !== record.fingerprint) {
+      throw new Error("The capture source or definition changed after the first attempt. Retry cannot change that occurrence; explicitly discard it before starting a new capture.");
+    }
+    this.settings.captureDrafts = storeCaptureDraft(drafts, { ...saved, evidenceFingerprint: record.fingerprint });
+    await this.saveSettings();
+  }
+
+  private async reviewCaptureProposal(proposal: MutationProposal, draft: CaptureDraft): Promise<false> {
+    this.assertCaptureScope(draft);
+    const operation = proposal.operations[0];
+    if (proposal.operations.length !== 1 || operation?.kind !== "append") throw new Error("Capture recovery expects one append-only candidate.");
+    const target = this.fileAt(operation.path);
+    const contents = target ? await this.app.vault.read(target) : "";
+    if (contents.includes(proposal.id)) {
+      if (contents.split(operation.contents).length !== 2 || contents.split(proposal.id).length !== operation.contents.split(proposal.id).length) throw new Error("Capture identity exists with different or repeated content. Inspect the existing append before retrying.");
+      await this.recordTransaction(proposal, true);
+      await this.completeCapture(draft);
+      new Notice("This capture already exists with the exact submitted content; no duplicate append was made.");
+      return false;
+    }
+    this.reviewProposal(proposal, async () => this.assertCaptureScope(draft), () => this.completeCapture(draft));
+    return false;
+  }
+
+  private openCaptureWorkflow(
+    kind: CaptureKind,
+    active: SessionRoomChoice | null,
+    heading: string,
+    description: string,
+    fields: readonly WorkflowField[],
+    submitLabel: string,
+    onSubmit: (values: WorkflowValues, draft: CaptureDraft) => Promise<void | false> | void
+  ): void {
+    if (this.openCaptureKinds.has(kind)) {
+      new Notice("This capture form is already open. Finish or close it before opening another.");
+      return;
+    }
+    const scope = this.captureScope(active);
+    const existing = readCaptureDrafts(this.settings.captureDrafts).find((entry) => entry.kind === kind);
+    const defaults = Object.fromEntries(fields.map((field) => [field.id, field.value ?? (field.type === "toggle" ? false : "")]));
+    let draft = existing ?? newCaptureDraft(kind, scope, defaults);
+    const hooks: WorkflowDraftHooks = {
+      description: () => `${heading} · ${draft.scope.displayName ?? "Operations inbox"} · ${draft.scope.roomPath ?? "No session"}. Local unfinished input only; recovery never submits it.`,
+      ...(existing ? { recovery: { values: existing.values, blockedReason: captureDraftBlock(existing, scope) ?? captureDraftFieldsBlock(existing, fields) } } : {}),
+      frozen: () => draft.submittedAt !== null,
+      onChange: async (values) => {
+        draft = updateCaptureDraft(draft, values);
+        this.settings.captureDrafts = storeCaptureDraft(readCaptureDrafts(this.settings.captureDrafts), draft);
+        await this.saveSettings();
+      },
+      onDiscard: async () => {
+        await this.completeCapture(draft);
+        draft = newCaptureDraft(kind, scope, defaults);
+      }
+    };
+    this.openCaptureKinds.add(kind);
+    this.openWorkflowModal(
+      heading, description, fields, submitLabel,
+      async (values) => {
+        draft = readCaptureDrafts(this.settings.captureDrafts).find((entry) => entry.occurrenceId === draft.occurrenceId) ?? draft;
+        this.assertCaptureScope(draft);
+        const fieldsBlocked = captureDraftFieldsBlock(draft, fields);
+        if (fieldsBlocked) throw new Error(fieldsBlocked);
+        draft = updateCaptureDraft(draft, values, true);
+        this.settings.captureDrafts = storeCaptureDraft(readCaptureDrafts(this.settings.captureDrafts), draft);
+        await this.saveSettings();
+        this.assertCaptureScope(draft);
+        if (await onSubmit(values, draft) !== false) await this.completeCapture(draft);
+      },
+      hooks,
+      () => this.openCaptureKinds.delete(kind)
+    );
+  }
+
   private openWorkflowModal(
     heading: string,
     description: string,
     fields: readonly WorkflowField[],
     submitLabel: string,
-    onSubmit: (values: WorkflowValues) => Promise<void> | void
+    onSubmit: (values: WorkflowValues) => Promise<void> | void,
+    draft?: WorkflowDraftHooks,
+    onDismiss?: () => void
   ): void {
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: WorkflowFormModal;
     modal = new WorkflowFormModal(
       this.app,
       heading,
-      description,
+      `${description} Target: ${this.executionTarget()}`,
       fields,
       submitLabel,
       async (values) => {
@@ -4382,8 +4601,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
           this.modalChainOpener = priorOpener;
         }
       },
-      () => this.pendingWorkflowModals.delete(modal),
-      focusOpener
+      () => { this.pendingWorkflowModals.delete(modal); onDismiss?.(); },
+      focusOpener,
+      draft
     );
     this.pendingWorkflowModals.add(modal);
     modal.open();
@@ -4397,7 +4617,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return new Date().toISOString().slice(0, 10);
   }
 
-  private async executeReviewedProposal(proposal: ReviewedMutationProposal): Promise<void> {
+  private async executeReviewedProposal(proposal: ReviewedMutationProposal, beforeWrite?: () => void): Promise<void> {
     if (this.unloading) throw new Error("The plugin is unloading; transaction execution is blocked.");
     validateReviewedProposal(proposal);
     if (this.transactionInProgress) throw new Error("Another reviewed transaction is already in progress.");
@@ -4425,6 +4645,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       await this.assertEvidenceSourcesUnchanged(proposal);
       if (this.unloading) throw new Error("The plugin unloaded after transaction preflight.");
       for (const item of plan) {
+        beforeWrite?.();
         if (this.unloading) throw new Error("The plugin unloaded before all reviewed operations completed.");
         await this.ensureParentFolders(item.operation.path);
         if (this.unloading) throw new Error("The plugin unloaded before the next reviewed operation.");
@@ -4652,11 +4873,13 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return new Promise((resolve, reject) => {
       let child: ChildProcess;
       child = execFile(
-        "python3",
+        selectedPythonExecutable(this.settings.pythonExecutable),
         [
           scriptPath,
           "run",
           scriptId,
+          "--expect-vault",
+          root,
           "--json",
           "--timeout-seconds",
           String(Math.max(2, this.settings.scriptTimeoutSeconds - 3))

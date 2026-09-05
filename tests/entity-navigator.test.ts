@@ -44,7 +44,8 @@ const bodyTrap = {
     char_status: "Active",
     status: "Ignored fallback",
     audience: ["dm", "players"],
-    canon_status: "canonical"
+    canon_status: "canonical",
+    retrieval_scope: "live"
   }
 } as CachedFrontmatterFile & { readonly body?: string };
 Object.defineProperty(bodyTrap, "body", {
@@ -109,11 +110,25 @@ assert.deepEqual(ada.tags, ["Category/NPC", "Faction/Grey", "active", "chicago"]
 assert.equal(ada.status, "Active");
 assert.equal(ada.audience, "dm, players");
 assert.equal(ada.canonStatus, "canonical");
+assert.equal(ada.retrievalScope, "live");
 
 const warehouse = index.find((entry) => entry.path.endsWith("/lakefront-warehouse.md"));
 assert.ok(warehouse);
 assert.equal(warehouse.title, "lakefront-warehouse");
 assert.equal(warehouse.status, "Unknown");
+assert.equal(warehouse.canonStatus, null);
+assert.equal(warehouse.retrievalScope, null);
+
+const authorityVariants = buildEntityIndex([
+  { path: `${VAULT_PATHS.sessionsRoot}/Session 8/c1a-session-08.md`, basename: "c1a-session-08", frontmatter: { title: "Laboratory", session_status: "Played", retrieval_scope: "history" } },
+  { path: `${VAULT_PATHS.sessionsRoot}/Future Sessions/Laboratory.md`, basename: "Laboratory", frontmatter: { title: "Laboratory", canon_status: "conditional", retrieval_scope: "future" } },
+  { path: `${VAULT_PATHS.sessionsRoot}/_archive/Laboratory.md`, basename: "Laboratory", frontmatter: { title: "Laboratory", canon_status: "fossil", retrieval_scope: "source-library" } },
+  { path: `${VAULT_PATHS.sessionsRoot}/Unclassified.md`, basename: "Unclassified", frontmatter: { retrieval_scope: ["live", "future"] } }
+]);
+assert.deepEqual(authorityVariants.filter((entry) => entry.title === "Laboratory").map((entry) => [entry.status, entry.canonStatus, entry.retrievalScope]), [
+  [null, "fossil", "source-library"], [null, "conditional", "future"], ["Played", null, "history"]
+]);
+assert.equal(authorityVariants.find((entry) => entry.basename === "Unclassified")?.retrievalScope, null, "An invalid scope must not be guessed from its path or array values");
 
 for (const query of [
   "archivist",

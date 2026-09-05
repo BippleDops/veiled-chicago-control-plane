@@ -6,6 +6,7 @@ const testEntries = [
   "tests/action-policy.test.ts",
   "tests/accessibility-contract.test.ts",
   "tests/evidence-ledger.test.ts",
+  "tests/capture-drafts.test.ts",
   "tests/session-lifecycle.test.ts",
   "tests/table-operations.test.ts",
   "tests/vc4-operations.test.ts",

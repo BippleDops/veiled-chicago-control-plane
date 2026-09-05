@@ -24,8 +24,10 @@ assert.match(
 const probeSource = String.raw`
 import importlib.util
 import json
+import os
 import pathlib
 import sys
+import tempfile
 
 module_path = pathlib.Path("companion/vcg_control.py").resolve()
 spec = importlib.util.spec_from_file_location("vcg_control_probe", module_path)
@@ -39,17 +41,27 @@ action = module.CommandAction(
     (
         "python3",
         "-c",
-        "import json, os; print(json.dumps({'parent': os.environ.get('VCG_PARENT_ENV_PROBE'), 'dont_write': os.environ.get('PYTHONDONTWRITEBYTECODE')}))",
+        "import json, os, sys; print(json.dumps({'parent': os.environ.get('VCG_PARENT_ENV_PROBE'), 'dont_write': os.environ.get('PYTHONDONTWRITEBYTECODE'), 'executable': sys.executable, 'vault': os.environ.get('VEILED_CHICAGO_VAULT_ROOT')}))",
     ),
     timeout_seconds=10,
 )
-result = module.run_command("environment-probe", action, timeout_cap=10)
+with tempfile.TemporaryDirectory(prefix="vc-python-path-") as temporary:
+    shadow = pathlib.Path(temporary) / "python3"
+    shadow.write_text("#!/bin/sh\nexit 93\n")
+    shadow.chmod(0o700)
+    os.environ["PATH"] = temporary + os.pathsep + os.environ.get("PATH", "")
+    os.environ["VEILED_CHICAGO_VAULT_ROOT"] = "/fixture-wrong-vault"
+    result = module.run_command("environment-probe", action, timeout_cap=10)
 if not result.ok:
     raise RuntimeError(result.stderr)
+if json.loads(result.stdout)["executable"] != sys.executable:
+    raise RuntimeError("The audit child bypassed its selected parent interpreter")
+if json.loads(result.stdout)["vault"] != str(module.ROOT):
+    raise RuntimeError("The child inherited a conflicting vault override")
 print(result.stdout, end="")
 `;
 
-const probe = spawnSync("python3", ["-c", probeSource], {
+const probe = spawnSync(process.env.PYTHON_BIN || "python3", ["-c", probeSource], {
   cwd: process.cwd(),
   encoding: "utf8",
   env: {
@@ -59,6 +71,9 @@ const probe = spawnSync("python3", ["-c", probeSource], {
   }
 });
 assert.equal(probe.status, 0, probe.stderr || probe.stdout);
-assert.deepEqual(JSON.parse(probe.stdout), { parent: "preserved", dont_write: "1" });
+const observed = JSON.parse(probe.stdout);
+assert.equal(observed.parent, "preserved");
+assert.equal(observed.dont_write, "1");
+assert.ok(observed.executable);
 
 console.log("process-env-tests PASS inherited environment and no-bytecode enforcement");

@@ -224,7 +224,7 @@ export function buildCaptureEvidenceMutation(input: {
   readonly timestamp: string;
 }): LedgerMutationPlan {
   const record = validateEvidenceRecord(input.record);
-  return buildLedgerMutationProposal({
+  const plan = buildLedgerMutationProposal({
     candidate: record,
     targetPath: VAULT_PATHS.evidenceLedger,
     expectedKind: "evidence",
@@ -236,6 +236,25 @@ export function buildCaptureEvidenceMutation(input: {
     title: "Capture evidence",
     summary: `Append evidence ${record.id} without mutating canon.`
   });
+  if (plan.status !== "duplicate" || record.occurrenceId === undefined) return plan;
+  if (plan.existing.recordKind !== "evidence" || plan.existing.fingerprint !== record.fingerprint) {
+    throw new Error("Capture occurrence already exists with different content or a conflict. Its draft remains blocked.");
+  }
+  const receipts = parseReceiptLedger(input.currentReceiptJsonl);
+  if (receipts.some((receipt) => receipt.operation === "evidence.capture" && receipt.mutationId === record.id)) return plan;
+  const evidenceHash = sha256Hex(currentJsonl(input.currentEvidenceJsonl));
+  const receipt = createMutationReceiptRecord({ operation: "evidence.capture", mutationId: record.id, subjectIds: [record.id], actor: input.receiptActor ?? record.actor, timestamp: input.timestamp, resultHash: evidenceHash });
+  const proposal: MutationProposal = {
+    id: `vc4-repair-${sha256Hex(`${record.id}:${evidenceHash}:${receipt.id}`).slice(0, 24)}`,
+    title: "Complete interrupted evidence receipt",
+    summary: `Evidence ${record.id} already exists with the exact submitted fingerprint. Append only its missing receipt.`,
+    phase: "propose",
+    canonImpact: "candidate-only",
+    evidenceSources: [{ path: VAULT_PATHS.evidenceLedger, contentHash: evidenceHash }],
+    operations: [operationFor(VAULT_PATHS.receiptLedger, input.currentReceiptJsonl, serializeLedgerRecord(receipt))]
+  };
+  validateProposal(proposal);
+  return { status: "append", proposal, candidate: record, recordToAppend: record, receipt };
 }
 
 function evidenceFromCurrentLedger(currentEvidenceJsonl: string, evidenceId: string): EvidenceRecord {

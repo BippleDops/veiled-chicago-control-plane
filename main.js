@@ -31,6 +31,1251 @@ module.exports = __toCommonJS(main_exports);
 var import_obsidian3 = require("obsidian");
 var import_node_child_process = require("node:child_process");
 var import_node_fs = require("node:fs");
+var import_node_path = require("node:path");
+var import_node_os = require("node:os");
+
+// src/capture-drafts.ts
+var import_node_crypto2 = require("node:crypto");
+
+// src/evidence-ledger.ts
+var import_node_crypto = require("node:crypto");
+var EVIDENCE_LEDGER_SCHEMA_VERSION = 1;
+var EVIDENCE_TYPES = [
+  "table-fact",
+  "selection",
+  "open-question",
+  "ruling",
+  "integration-failure"
+];
+var AUTHORITY_MODES = [
+  "played-observation",
+  "explicit-human-confirmation",
+  "player-declaration",
+  "dm-selection-live-handoff",
+  "dm-ruling"
+];
+var SELECTION_AUTHORITY_MODES = ["player-declaration", "dm-selection-live-handoff"];
+var REVIEW_STATUSES = ["pending", "approved", "rejected", "conflicted", "stale", "superseded"];
+var EVIDENCE_AUDIENCES = ["dm", "players", "both"];
+var PROPOSAL_CLAIM_CLASSES = ["observed", "confirmed", "inferred-consequence", "operational"];
+var EVIDENCE_LEDGER_LIMITS = {
+  actorCharacters: 160,
+  sessionOrConcernCharacters: 240,
+  pathCharacters: 1024,
+  runtimeOriginCharacters: 256,
+  payloadCharacters: 32768,
+  reasonCharacters: 2048,
+  valueCharacters: 65536,
+  diffCharacters: 131072,
+  operationCharacters: 128,
+  mutationIdCharacters: 256,
+  idsPerRecord: 128,
+  backlinksPerProposal: 512,
+  recordsPerJsonl: 1e5,
+  jsonlBytes: 64 * 1024 * 1024,
+  lineBytes: 512 * 1024,
+  maximumFreshnessMs: 366 * 24 * 60 * 60 * 1e3
+};
+var HASH_PATTERN = /^[0-9a-f]{64}$/u;
+var RECORD_ID_PATTERN = /^vc4-(evidence|review|proposal|receipt|conflict)-[0-9a-f]{24}$/u;
+var SAFE_RUNTIME_ORIGIN_PATTERN = /^[a-z][a-z0-9+.-]*:[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
+var SAFE_OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;
+var MANAGED_ROOTS = /* @__PURE__ */ new Set(["1-Campaign", "2-World", "3-Library", "9-System"]);
+var textEncoder = new TextEncoder();
+function fail(message) {
+  throw new Error(message);
+}
+function isPlainObject(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function canonicalFragment(value, seen) {
+  if (value === null) return "null";
+  if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) fail("Canonical JSON does not permit non-finite numbers.");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) fail("Canonical JSON does not permit cyclic arrays.");
+    seen.add(value);
+    const serialized = `[${value.map((entry) => canonicalFragment(entry, seen)).join(",")}]`;
+    seen.delete(value);
+    return serialized;
+  }
+  if (isPlainObject(value)) {
+    if (seen.has(value)) fail("Canonical JSON does not permit cyclic objects.");
+    seen.add(value);
+    const serialized = `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalFragment(value[key], seen)}`).join(",")}}`;
+    seen.delete(value);
+    return serialized;
+  }
+  fail(`Canonical JSON does not permit values of type ${typeof value}.`);
+}
+function stableCanonicalJson(value) {
+  return canonicalFragment(value, /* @__PURE__ */ new Set());
+}
+function sha256Hex(value) {
+  return (0, import_node_crypto.createHash)("sha256").update(value, "utf8").digest("hex");
+}
+function canonicalContentHash(value) {
+  return sha256Hex(stableCanonicalJson(value));
+}
+function assertNoUnpairedSurrogates(value, field) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 55296 && code <= 56319) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 56320 && next <= 57343)) fail(`${field} contains an unpaired Unicode surrogate.`);
+      index += 1;
+    } else if (code >= 56320 && code <= 57343) {
+      fail(`${field} contains an unpaired Unicode surrogate.`);
+    }
+  }
+}
+function assertPrintable(value, field, allowLineBreaks) {
+  assertNoUnpairedSurrogates(value, field);
+  const prohibited = allowLineBreaks ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u : /[\u0000-\u001f\u007f]/u;
+  if (prohibited.test(value)) fail(`${field} contains prohibited control characters.`);
+  if (value.includes("\r")) fail(`${field} must use LF rather than CR line endings.`);
+}
+function boundedString(value, field, maximum, options = {}) {
+  if (typeof value !== "string") fail(`${field} must be a string.`);
+  if (value.length > maximum) fail(`${field} exceeds the ${maximum}-character limit.`);
+  assertPrintable(value, field, options.lineBreaks === true);
+  if (options.empty !== true && value.trim().length === 0) fail(`${field} must not be empty.`);
+  return value;
+}
+function normalizedLabel(value, field, maximum) {
+  const input = boundedString(value, field, maximum);
+  const normalized = input.normalize("NFC").trim();
+  if (normalized.length === 0) fail(`${field} must not be empty.`);
+  return normalized;
+}
+function validateNormalizedLabel(value, field, maximum) {
+  const normalized = normalizedLabel(value, field, maximum);
+  if (value !== normalized) fail(`${field} is not in normalized form.`);
+  return normalized;
+}
+function hashString(value, field) {
+  const hash = boundedString(value, field, 64);
+  if (!HASH_PATTERN.test(hash)) fail(`${field} must be a 64-character lowercase SHA-256 hash.`);
+  return hash;
+}
+function canonicalTimestamp(value, field) {
+  const timestamp = boundedString(value, field, 24);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(timestamp)) {
+    fail(`${field} must be a canonical UTC timestamp with millisecond precision.`);
+  }
+  const parsed = new Date(timestamp);
+  if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString() !== timestamp) {
+    fail(`${field} is not a valid canonical UTC timestamp.`);
+  }
+  return timestamp;
+}
+function literal(value, field, values) {
+  if (typeof value !== "string" || !values.includes(value)) {
+    fail(`${field} must be one of: ${values.join(", ")}.`);
+  }
+  return value;
+}
+function objectValue(value, field) {
+  if (!isPlainObject(value)) fail(`${field} must be a plain object.`);
+  return value;
+}
+function exactKeys(value, field, required, optional = []) {
+  const allowed = /* @__PURE__ */ new Set([...required, ...optional]);
+  for (const key of required) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) fail(`${field} is missing required field ${key}.`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) fail(`${field} contains unsupported field ${key}.`);
+  }
+}
+function uniqueSortedStrings(values, field, maximum, validator, allowEmpty = false) {
+  if (!Array.isArray(values)) fail(`${field} must be an array.`);
+  if (!allowEmpty && values.length === 0) fail(`${field} must contain at least one entry.`);
+  if (values.length > maximum) fail(`${field} exceeds the ${maximum}-entry limit.`);
+  const normalized = values.map((entry) => validator(entry));
+  if (new Set(normalized).size !== normalized.length) fail(`${field} must contain unique entries.`);
+  return [...normalized].sort((left, right) => left.localeCompare(right, "en-US"));
+}
+function normalizeLedgerPath(value) {
+  const path = normalizedLabel(value, "source path", EVIDENCE_LEDGER_LIMITS.pathCharacters);
+  if (path.startsWith("/") || path.endsWith("/") || path.includes("\\") || path.includes("//")) {
+    fail("source path must be a normalized vault-relative path using single forward slashes.");
+  }
+  const segments = path.split("/");
+  if (!MANAGED_ROOTS.has(segments[0] ?? "")) fail("source path must remain below one of the four managed roots.");
+  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+    fail("source path contains an unsafe path segment.");
+  }
+  if (segments.some((segment) => segment.toLocaleLowerCase("en-US") === ".obsidian")) {
+    fail("source path cannot target Obsidian configuration state.");
+  }
+  return path;
+}
+function validateLedgerPath(value, field = "source path") {
+  const normalized = normalizeLedgerPath(value);
+  if (value !== normalized) fail(`${field} is not in normalized form.`);
+  return normalized;
+}
+function normalizeRuntimeOrigin(value) {
+  const origin = normalizedLabel(value, "runtime origin", EVIDENCE_LEDGER_LIMITS.runtimeOriginCharacters);
+  if (!SAFE_RUNTIME_ORIGIN_PATTERN.test(origin)) {
+    fail("runtime origin must be a bounded explicit origin such as control-plane:selection-modal.");
+  }
+  return origin;
+}
+function validateRuntimeOrigin(value) {
+  const normalized = normalizeRuntimeOrigin(value);
+  if (value !== normalized) fail("runtime origin is not in normalized form.");
+  return normalized;
+}
+function normalizeSource(value) {
+  const source = objectValue(value, "source");
+  exactKeys(source, "source", [], ["path", "runtimeOrigin"]);
+  const hasPath = Object.prototype.hasOwnProperty.call(source, "path");
+  const hasRuntime = Object.prototype.hasOwnProperty.call(source, "runtimeOrigin");
+  if (hasPath === hasRuntime) fail("source must contain exactly one of path or runtimeOrigin.");
+  return hasPath ? { path: normalizeLedgerPath(source.path) } : { runtimeOrigin: normalizeRuntimeOrigin(source.runtimeOrigin) };
+}
+function validateSource(value) {
+  const source = objectValue(value, "source");
+  exactKeys(source, "source", [], ["path", "runtimeOrigin"]);
+  const hasPath = Object.prototype.hasOwnProperty.call(source, "path");
+  const hasRuntime = Object.prototype.hasOwnProperty.call(source, "runtimeOrigin");
+  if (hasPath === hasRuntime) fail("source must contain exactly one of path or runtimeOrigin.");
+  return hasPath ? { path: validateLedgerPath(source.path) } : { runtimeOrigin: validateRuntimeOrigin(source.runtimeOrigin) };
+}
+function evidenceSourceIdentity(source) {
+  const validated = validateSource(source);
+  return "path" in validated ? `path:${validated.path}` : `runtime:${validated.runtimeOrigin}`;
+}
+function recordId(value, expectedKind) {
+  const id = boundedString(value, "record id", 48);
+  const match = RECORD_ID_PATTERN.exec(id);
+  if (!match) fail("record id must use vc4-<kind>-<24 lowercase hex> format.");
+  if (expectedKind !== void 0 && match[1] !== expectedKind) fail(`record id kind must be ${expectedKind}.`);
+  return id;
+}
+function createRecordId(kind, identityPayload) {
+  return `vc4-${kind}-${canonicalContentHash(identityPayload).slice(0, 24)}`;
+}
+function recordFingerprint(recordWithoutFingerprint) {
+  return canonicalContentHash(recordWithoutFingerprint);
+}
+function evidenceIdentity(record) {
+  return {
+    schemaVersion: record.schemaVersion,
+    recordKind: record.recordKind,
+    evidenceType: record.evidenceType,
+    authorityMode: record.authorityMode,
+    audience: record.audience,
+    actor: record.actor,
+    sessionOrConcern: record.sessionOrConcern,
+    source: record.source,
+    sourceSnapshotHash: record.sourceSnapshotHash,
+    payloadVerbatim: record.payloadVerbatim,
+    ...record.occurrenceId === void 0 ? {} : { occurrenceId: record.occurrenceId }
+  };
+}
+function reviewDisposition(status) {
+  switch (status) {
+    case "approved":
+      return "accepted";
+    case "rejected":
+      return "rejected";
+    case "conflicted":
+      return "conflict-recorded";
+    case "stale":
+      return "stale";
+    case "superseded":
+      return "superseded";
+  }
+}
+function isSelectionMode(value) {
+  return SELECTION_AUTHORITY_MODES.includes(value);
+}
+function assertEvidenceAuthorityCompatibility(evidenceType, authorityMode) {
+  if (evidenceType === "selection" && !isSelectionMode(authorityMode)) {
+    fail("selection evidence requires player-declaration or dm-selection-live-handoff authority.");
+  }
+  if (evidenceType !== "selection" && isSelectionMode(authorityMode)) {
+    fail("selection authority modes cannot be used for non-selection evidence.");
+  }
+}
+function occurrenceIdentity(value) {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) {
+    fail("occurrenceId must be a lowercase UUID.");
+  }
+  return value;
+}
+function createEvidenceRecord(input) {
+  const evidenceType = literal(input.evidenceType, "evidenceType", EVIDENCE_TYPES);
+  const authorityMode = literal(input.authorityMode, "authorityMode", AUTHORITY_MODES);
+  assertEvidenceAuthorityCompatibility(evidenceType, authorityMode);
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "evidence",
+    evidenceType,
+    authorityMode,
+    audience: literal(input.audience, "audience", EVIDENCE_AUDIENCES),
+    actor: normalizedLabel(input.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    sessionOrConcern: normalizedLabel(
+      input.sessionOrConcern,
+      "sessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    ),
+    source: normalizeSource(input.source),
+    sourceSnapshotHash: hashString(input.sourceSnapshotHash, "sourceSnapshotHash"),
+    ...input.occurrenceId === void 0 ? {} : { occurrenceId: occurrenceIdentity(input.occurrenceId) },
+    payloadVerbatim: boundedString(
+      input.payloadVerbatim,
+      "payloadVerbatim",
+      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
+      { lineBreaks: true }
+    )
+  };
+  const id = createRecordId("evidence", evidenceIdentity(core));
+  const withoutFingerprint = {
+    ...core,
+    id,
+    captureTimestamp: canonicalTimestamp(input.captureTimestamp, "captureTimestamp"),
+    disposition: "pending",
+    reviewStatus: "pending"
+  };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateEvidenceRecord(value) {
+  const object = objectValue(value, "evidence record");
+  exactKeys(object, "evidence record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "evidenceType",
+    "authorityMode",
+    "audience",
+    "actor",
+    "sessionOrConcern",
+    "source",
+    "sourceSnapshotHash",
+    "payloadVerbatim",
+    "captureTimestamp",
+    "disposition",
+    "reviewStatus",
+    "fingerprint"
+  ], ["occurrenceId"]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("evidence record schemaVersion must be 1.");
+  if (object.recordKind !== "evidence") fail("evidence record recordKind must be evidence.");
+  const evidenceType = literal(object.evidenceType, "evidenceType", EVIDENCE_TYPES);
+  const authorityMode = literal(object.authorityMode, "authorityMode", AUTHORITY_MODES);
+  assertEvidenceAuthorityCompatibility(evidenceType, authorityMode);
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "evidence",
+    id: recordId(object.id, "evidence"),
+    evidenceType,
+    authorityMode,
+    audience: literal(object.audience, "audience", EVIDENCE_AUDIENCES),
+    actor: validateNormalizedLabel(object.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    sessionOrConcern: validateNormalizedLabel(
+      object.sessionOrConcern,
+      "sessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    ),
+    source: validateSource(object.source),
+    sourceSnapshotHash: hashString(object.sourceSnapshotHash, "sourceSnapshotHash"),
+    ...Object.prototype.hasOwnProperty.call(object, "occurrenceId") ? { occurrenceId: occurrenceIdentity(object.occurrenceId) } : {},
+    payloadVerbatim: boundedString(
+      object.payloadVerbatim,
+      "payloadVerbatim",
+      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
+      { lineBreaks: true }
+    ),
+    captureTimestamp: canonicalTimestamp(object.captureTimestamp, "captureTimestamp"),
+    disposition: literal(object.disposition, "disposition", ["pending"]),
+    reviewStatus: literal(object.reviewStatus, "reviewStatus", ["pending"]),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const expectedId = createRecordId("evidence", evidenceIdentity(record));
+  if (record.id !== expectedId) fail("evidence record id does not match its canonical identity payload.");
+  const { fingerprint: _fingerprint, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("evidence record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function acceptedSelectionFromEvidenceUnchecked(evidence) {
+  if (evidence.evidenceType !== "selection" || !isSelectionMode(evidence.authorityMode)) {
+    fail("Only selection evidence can produce an accepted selection snapshot.");
+  }
+  return {
+    evidenceId: evidence.id,
+    authorityMode: evidence.authorityMode,
+    audience: evidence.audience,
+    actor: evidence.actor,
+    source: evidence.source,
+    sessionOrConcern: evidence.sessionOrConcern,
+    payloadVerbatim: evidence.payloadVerbatim,
+    captureTimestamp: evidence.captureTimestamp,
+    sourceSnapshotHash: evidence.sourceSnapshotHash,
+    disposition: "accepted",
+    reviewStatus: "approved",
+    evidenceFingerprint: evidence.fingerprint
+  };
+}
+function validateAcceptedSelection(value) {
+  const object = objectValue(value, "accepted selection snapshot");
+  exactKeys(object, "accepted selection snapshot", [
+    "evidenceId",
+    "authorityMode",
+    "audience",
+    "actor",
+    "source",
+    "sessionOrConcern",
+    "payloadVerbatim",
+    "captureTimestamp",
+    "sourceSnapshotHash",
+    "disposition",
+    "reviewStatus",
+    "evidenceFingerprint"
+  ]);
+  return {
+    evidenceId: recordId(object.evidenceId, "evidence"),
+    authorityMode: literal(object.authorityMode, "accepted selection authorityMode", SELECTION_AUTHORITY_MODES),
+    audience: literal(object.audience, "accepted selection audience", EVIDENCE_AUDIENCES),
+    actor: validateNormalizedLabel(object.actor, "accepted selection actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    source: validateSource(object.source),
+    sessionOrConcern: validateNormalizedLabel(
+      object.sessionOrConcern,
+      "accepted selection sessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    ),
+    payloadVerbatim: boundedString(
+      object.payloadVerbatim,
+      "accepted selection payloadVerbatim",
+      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
+      { lineBreaks: true }
+    ),
+    captureTimestamp: canonicalTimestamp(object.captureTimestamp, "accepted selection captureTimestamp"),
+    sourceSnapshotHash: hashString(object.sourceSnapshotHash, "accepted selection sourceSnapshotHash"),
+    disposition: literal(object.disposition, "accepted selection disposition", ["accepted"]),
+    reviewStatus: literal(object.reviewStatus, "accepted selection reviewStatus", ["approved"]),
+    evidenceFingerprint: hashString(object.evidenceFingerprint, "accepted selection evidenceFingerprint")
+  };
+}
+function reviewSetHash(reviews) {
+  const validated = reviews.map((review) => validateEvidenceReviewRecord(review));
+  return canonicalContentHash(validated.map(({ id, fingerprint }) => ({ id, fingerprint })));
+}
+function createEvidenceReviewPreview(evidenceValue, currentSourceSnapshotHashValue, priorReviews) {
+  const evidence = validateEvidenceRecord(evidenceValue);
+  const currentSourceSnapshotHash = hashString(currentSourceSnapshotHashValue, "currentSourceSnapshotHash");
+  if (currentSourceSnapshotHash !== evidence.sourceSnapshotHash) {
+    fail("Source changed before review preview; capture fresh evidence before reviewing.");
+  }
+  return {
+    evidenceId: evidence.id,
+    evidenceFingerprint: evidence.fingerprint,
+    sourceSnapshotHash: currentSourceSnapshotHash,
+    priorReviewSetHash: reviewSetHash(priorReviews)
+  };
+}
+function createEvidenceReviewRecord(input) {
+  const evidence = validateEvidenceRecord(input.evidence);
+  const reviewStatus = literal(input.reviewStatus, "reviewStatus", REVIEW_STATUSES.filter((status) => status !== "pending"));
+  const currentSourceSnapshotHash = hashString(input.currentSourceSnapshotHash, "currentSourceSnapshotHash");
+  const currentReviewSetHash = reviewSetHash(input.priorReviews);
+  if (input.preview.evidenceId !== evidence.id || input.preview.evidenceFingerprint !== evidence.fingerprint) {
+    fail("Evidence changed after review preview; reopen the review.");
+  }
+  if (input.preview.sourceSnapshotHash !== evidence.sourceSnapshotHash || currentSourceSnapshotHash !== input.preview.sourceSnapshotHash) {
+    fail("Source changed after review preview; capture fresh evidence and reopen the review.");
+  }
+  if (input.preview.priorReviewSetHash !== currentReviewSetHash) {
+    fail("Review set changed after review preview; reopen the review.");
+  }
+  const acceptedSelection = reviewStatus === "approved" && evidence.evidenceType === "selection" ? acceptedSelectionFromEvidenceUnchecked(evidence) : null;
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "review",
+    evidenceId: evidence.id,
+    evidenceFingerprint: evidence.fingerprint,
+    reviewStatus,
+    disposition: reviewDisposition(reviewStatus),
+    reviewer: normalizedLabel(input.reviewer, "reviewer", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    sourceSnapshotHashAtReview: currentSourceSnapshotHash,
+    priorReviewSetHash: currentReviewSetHash,
+    reason: normalizedLabel(input.reason, "reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    acceptedSelection
+  };
+  const identity = { ...core };
+  const id = createRecordId("review", identity);
+  const withoutFingerprint = {
+    ...core,
+    id,
+    reviewedAt: canonicalTimestamp(input.reviewedAt, "reviewedAt")
+  };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateEvidenceReviewRecord(value) {
+  const object = objectValue(value, "review record");
+  exactKeys(object, "review record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "evidenceId",
+    "evidenceFingerprint",
+    "reviewStatus",
+    "disposition",
+    "reviewer",
+    "reviewedAt",
+    "sourceSnapshotHashAtReview",
+    "priorReviewSetHash",
+    "reason",
+    "acceptedSelection",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("review record schemaVersion must be 1.");
+  if (object.recordKind !== "review") fail("review record recordKind must be review.");
+  const reviewStatus = literal(
+    object.reviewStatus,
+    "reviewStatus",
+    REVIEW_STATUSES.filter((status) => status !== "pending")
+  );
+  const disposition = literal(object.disposition, "review disposition", [
+    "accepted",
+    "rejected",
+    "conflict-recorded",
+    "stale",
+    "superseded"
+  ]);
+  if (disposition !== reviewDisposition(reviewStatus)) fail("review disposition does not match reviewStatus.");
+  const acceptedSelection = object.acceptedSelection === null ? null : validateAcceptedSelection(object.acceptedSelection);
+  if (reviewStatus !== "approved" && acceptedSelection !== null) {
+    fail("Only an approved selection review may contain an accepted selection snapshot.");
+  }
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "review",
+    id: recordId(object.id, "review"),
+    evidenceId: recordId(object.evidenceId, "evidence"),
+    evidenceFingerprint: hashString(object.evidenceFingerprint, "evidenceFingerprint"),
+    reviewStatus,
+    disposition,
+    reviewer: validateNormalizedLabel(object.reviewer, "reviewer", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    reviewedAt: canonicalTimestamp(object.reviewedAt, "reviewedAt"),
+    sourceSnapshotHashAtReview: hashString(object.sourceSnapshotHashAtReview, "sourceSnapshotHashAtReview"),
+    priorReviewSetHash: hashString(object.priorReviewSetHash, "priorReviewSetHash"),
+    reason: validateNormalizedLabel(object.reason, "reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    acceptedSelection,
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const { id: _id, reviewedAt: _reviewedAt, fingerprint: _fingerprint, ...identity } = record;
+  const expectedId = createRecordId("review", identity);
+  if (record.id !== expectedId) fail("review record id does not match its canonical identity payload.");
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("review record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function evidenceIdValue(value) {
+  return recordId(value, "evidence");
+}
+function createCanonProposalRecord(input) {
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "proposal",
+    evidenceIds: uniqueSortedStrings(
+      input.evidenceIds,
+      "evidenceIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      evidenceIdValue
+    ),
+    targetPath: normalizeLedgerPath(input.targetPath),
+    targetVersionHash: hashString(input.targetVersionHash, "targetVersionHash"),
+    currentValue: boundedString(input.currentValue, "currentValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    proposedValue: boundedString(input.proposedValue, "proposedValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    exactDiff: boundedString(input.exactDiff, "exactDiff", EVIDENCE_LEDGER_LIMITS.diffCharacters, {
+      lineBreaks: true
+    }),
+    affectedBacklinks: uniqueSortedStrings(
+      input.affectedBacklinks,
+      "affectedBacklinks",
+      EVIDENCE_LEDGER_LIMITS.backlinksPerProposal,
+      (value) => normalizeLedgerPath(value),
+      true
+    ),
+    claimClass: literal(input.claimClass, "claimClass", PROPOSAL_CLAIM_CLASSES),
+    reviewStatus: "pending"
+  };
+  const id = createRecordId("proposal", core);
+  const withoutFingerprint = { ...core, id, createdAt: canonicalTimestamp(input.createdAt, "createdAt") };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateCanonProposalRecord(value) {
+  const object = objectValue(value, "proposal record");
+  exactKeys(object, "proposal record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "evidenceIds",
+    "targetPath",
+    "targetVersionHash",
+    "currentValue",
+    "proposedValue",
+    "exactDiff",
+    "affectedBacklinks",
+    "claimClass",
+    "reviewStatus",
+    "createdAt",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("proposal record schemaVersion must be 1.");
+  if (object.recordKind !== "proposal") fail("proposal record recordKind must be proposal.");
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "proposal",
+    id: recordId(object.id, "proposal"),
+    evidenceIds: uniqueSortedStrings(
+      object.evidenceIds,
+      "evidenceIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      evidenceIdValue
+    ),
+    targetPath: validateLedgerPath(object.targetPath, "targetPath"),
+    targetVersionHash: hashString(object.targetVersionHash, "targetVersionHash"),
+    currentValue: boundedString(object.currentValue, "currentValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    proposedValue: boundedString(object.proposedValue, "proposedValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
+      empty: true,
+      lineBreaks: true
+    }),
+    exactDiff: boundedString(object.exactDiff, "exactDiff", EVIDENCE_LEDGER_LIMITS.diffCharacters, {
+      lineBreaks: true
+    }),
+    affectedBacklinks: uniqueSortedStrings(
+      object.affectedBacklinks,
+      "affectedBacklinks",
+      EVIDENCE_LEDGER_LIMITS.backlinksPerProposal,
+      (entry) => validateLedgerPath(entry, "affected backlink"),
+      true
+    ),
+    claimClass: literal(object.claimClass, "claimClass", PROPOSAL_CLAIM_CLASSES),
+    reviewStatus: literal(object.reviewStatus, "proposal reviewStatus", ["pending"]),
+    createdAt: canonicalTimestamp(object.createdAt, "createdAt"),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const { id: _id, createdAt: _createdAt, fingerprint: _fingerprint, ...identity } = record;
+  if (record.id !== createRecordId("proposal", identity)) {
+    fail("proposal record id does not match its canonical identity payload.");
+  }
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("proposal record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function subjectIdValue(value) {
+  const id = boundedString(value, "subject id", 256);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(id)) fail("subject id contains unsupported characters.");
+  return id;
+}
+function createMutationReceiptRecord(input) {
+  const operation = normalizedLabel(input.operation, "operation", EVIDENCE_LEDGER_LIMITS.operationCharacters);
+  if (!SAFE_OPERATION_PATTERN.test(operation)) fail("operation must be a lowercase stable operation identifier.");
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "receipt",
+    operation,
+    mutationId: subjectIdValue(
+      boundedString(input.mutationId, "mutationId", EVIDENCE_LEDGER_LIMITS.mutationIdCharacters)
+    ),
+    subjectIds: uniqueSortedStrings(
+      input.subjectIds,
+      "subjectIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      subjectIdValue
+    ),
+    actor: normalizedLabel(input.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    outcome: "success",
+    resultHash: hashString(input.resultHash, "resultHash")
+  };
+  const id = createRecordId("receipt", core);
+  const withoutFingerprint = { ...core, id, timestamp: canonicalTimestamp(input.timestamp, "timestamp") };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateMutationReceiptRecord(value) {
+  const object = objectValue(value, "receipt record");
+  exactKeys(object, "receipt record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "operation",
+    "mutationId",
+    "subjectIds",
+    "actor",
+    "timestamp",
+    "outcome",
+    "resultHash",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("receipt record schemaVersion must be 1.");
+  if (object.recordKind !== "receipt") fail("receipt record recordKind must be receipt.");
+  const operation = validateNormalizedLabel(
+    object.operation,
+    "operation",
+    EVIDENCE_LEDGER_LIMITS.operationCharacters
+  );
+  if (!SAFE_OPERATION_PATTERN.test(operation)) fail("operation must be a lowercase stable operation identifier.");
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "receipt",
+    id: recordId(object.id, "receipt"),
+    operation,
+    mutationId: subjectIdValue(object.mutationId),
+    subjectIds: uniqueSortedStrings(
+      object.subjectIds,
+      "subjectIds",
+      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
+      subjectIdValue
+    ),
+    actor: validateNormalizedLabel(object.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
+    timestamp: canonicalTimestamp(object.timestamp, "timestamp"),
+    outcome: literal(object.outcome, "receipt outcome", ["success"]),
+    resultHash: hashString(object.resultHash, "resultHash"),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  const { id: _id, timestamp: _timestamp, fingerprint: _fingerprint, ...identity } = record;
+  if (record.id !== createRecordId("receipt", identity)) {
+    fail("receipt record id does not match its canonical identity payload.");
+  }
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("receipt record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function externalClaimIdentity(record) {
+  if (record.recordKind === "evidence" && record.evidenceType === "selection") {
+    return `selection:${record.sessionOrConcern}`;
+  }
+  if (record.recordKind === "evidence" && record.occurrenceId !== void 0) return `occurrence:${record.occurrenceId}`;
+  if (record.recordKind === "proposal") {
+    return `proposal:${record.targetPath}:${record.evidenceIds.join(",")}`;
+  }
+  if (record.recordKind === "review") return `review:${record.evidenceId}:${record.reviewer}`;
+  if (record.recordKind === "receipt") return `receipt:${record.operation}:${record.mutationId}`;
+  return `${record.recordKind}:${record.id}`;
+}
+function createLedgerConflictRecord(input) {
+  const existing = validateLedgerRecord(input.existing);
+  const candidate = validateLedgerRecord(input.candidate);
+  if (candidate.recordKind === "conflict") fail("A conflict record cannot embed another conflict as its candidate.");
+  const existingIdentity = externalClaimIdentity(existing);
+  if (existingIdentity !== externalClaimIdentity(candidate)) {
+    fail("A conflict record requires records that claim the same external identity.");
+  }
+  if (existing.id === candidate.id) fail("Identical record IDs are idempotent duplicates, not conflicts.");
+  const core = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "conflict",
+    conflictType: "external-identity",
+    externalIdentityHash: sha256Hex(existingIdentity),
+    existingRecordId: existing.id,
+    candidateRecordId: candidate.id,
+    existingFingerprint: existing.fingerprint,
+    candidateFingerprint: candidate.fingerprint,
+    candidateRecord: candidate,
+    reason: normalizedLabel(input.reason, "conflict reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    disposition: "blocked",
+    reviewStatus: "conflicted"
+  };
+  const id = createRecordId("conflict", core);
+  const withoutFingerprint = { ...core, id, detectedAt: canonicalTimestamp(input.detectedAt, "detectedAt") };
+  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
+}
+function validateLedgerConflictRecord(value) {
+  const object = objectValue(value, "conflict record");
+  exactKeys(object, "conflict record", [
+    "schemaVersion",
+    "recordKind",
+    "id",
+    "conflictType",
+    "externalIdentityHash",
+    "existingRecordId",
+    "candidateRecordId",
+    "existingFingerprint",
+    "candidateFingerprint",
+    "candidateRecord",
+    "reason",
+    "detectedAt",
+    "disposition",
+    "reviewStatus",
+    "fingerprint"
+  ]);
+  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("conflict record schemaVersion must be 1.");
+  if (object.recordKind !== "conflict") fail("conflict record recordKind must be conflict.");
+  const candidateObject = objectValue(object.candidateRecord, "conflict candidate record");
+  let candidateRecord;
+  switch (candidateObject.recordKind) {
+    case "evidence":
+      candidateRecord = validateEvidenceRecord(candidateObject);
+      break;
+    case "review":
+      candidateRecord = validateEvidenceReviewRecord(candidateObject);
+      break;
+    case "proposal":
+      candidateRecord = validateCanonProposalRecord(candidateObject);
+      break;
+    case "receipt":
+      candidateRecord = validateMutationReceiptRecord(candidateObject);
+      break;
+    default:
+      fail("conflict candidate record must be evidence, review, proposal, or receipt.");
+  }
+  const record = {
+    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
+    recordKind: "conflict",
+    id: recordId(object.id, "conflict"),
+    conflictType: literal(object.conflictType, "conflictType", ["external-identity"]),
+    externalIdentityHash: hashString(object.externalIdentityHash, "externalIdentityHash"),
+    existingRecordId: recordId(object.existingRecordId),
+    candidateRecordId: recordId(object.candidateRecordId),
+    existingFingerprint: hashString(object.existingFingerprint, "existingFingerprint"),
+    candidateFingerprint: hashString(object.candidateFingerprint, "candidateFingerprint"),
+    candidateRecord,
+    reason: validateNormalizedLabel(object.reason, "conflict reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
+    detectedAt: canonicalTimestamp(object.detectedAt, "detectedAt"),
+    disposition: literal(object.disposition, "conflict disposition", ["blocked"]),
+    reviewStatus: literal(object.reviewStatus, "conflict reviewStatus", ["conflicted"]),
+    fingerprint: hashString(object.fingerprint, "fingerprint")
+  };
+  if (record.candidateRecordId !== candidateRecord.id || record.candidateFingerprint !== candidateRecord.fingerprint) {
+    fail("conflict candidate ID or fingerprint does not match the embedded candidate record.");
+  }
+  if (record.externalIdentityHash !== sha256Hex(externalClaimIdentity(candidateRecord))) {
+    fail("conflict external identity does not match the embedded candidate record.");
+  }
+  const { id: _id, detectedAt: _detectedAt, fingerprint: _fingerprint, ...identity } = record;
+  if (record.id !== createRecordId("conflict", identity)) {
+    fail("conflict record id does not match its canonical identity payload.");
+  }
+  const { fingerprint: _ignored, ...withoutFingerprint } = record;
+  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
+    fail("conflict record fingerprint does not match its canonical content.");
+  }
+  return record;
+}
+function validateLedgerRecord(value) {
+  const object = objectValue(value, "ledger record");
+  switch (object.recordKind) {
+    case "evidence":
+      return validateEvidenceRecord(object);
+    case "review":
+      return validateEvidenceReviewRecord(object);
+    case "proposal":
+      return validateCanonProposalRecord(object);
+    case "receipt":
+      return validateMutationReceiptRecord(object);
+    case "conflict":
+      return validateLedgerConflictRecord(object);
+    default:
+      fail("ledger record has an unsupported recordKind.");
+  }
+}
+function serializeLedgerRecord(recordValue) {
+  const line = `${stableCanonicalJson(validateLedgerRecord(recordValue))}
+`;
+  if (textEncoder.encode(line).byteLength > EVIDENCE_LEDGER_LIMITS.lineBytes) {
+    fail(`serialized ledger record exceeds the ${EVIDENCE_LEDGER_LIMITS.lineBytes}-byte line limit.`);
+  }
+  return line;
+}
+function parseLedgerJsonl(value, options = {}) {
+  if (typeof value !== "string") fail("ledger JSONL must be a string.");
+  if (textEncoder.encode(value).byteLength > EVIDENCE_LEDGER_LIMITS.jsonlBytes) {
+    fail(`ledger JSONL exceeds the ${EVIDENCE_LEDGER_LIMITS.jsonlBytes}-byte limit.`);
+  }
+  if (value.length === 0) return [];
+  if (value.includes("\r")) fail("ledger JSONL must use LF line endings.");
+  if (!value.endsWith("\n")) fail("ledger JSONL must terminate every record with LF.");
+  const lines = value.slice(0, -1).split("\n");
+  if (lines.length > EVIDENCE_LEDGER_LIMITS.recordsPerJsonl) {
+    fail(`ledger JSONL exceeds the ${EVIDENCE_LEDGER_LIMITS.recordsPerJsonl}-record limit.`);
+  }
+  const allowed = options.allowedRecordKinds === void 0 ? null : new Set(options.allowedRecordKinds);
+  return lines.map((line, index) => {
+    const lineNumber = index + 1;
+    if (line.length === 0) fail(`ledger JSONL line ${lineNumber} is blank.`);
+    if (textEncoder.encode(line).byteLength > EVIDENCE_LEDGER_LIMITS.lineBytes) {
+      fail(`ledger JSONL line ${lineNumber} exceeds the ${EVIDENCE_LEDGER_LIMITS.lineBytes}-byte limit.`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      fail(`ledger JSONL line ${lineNumber} is malformed JSON: ${detail}`);
+    }
+    try {
+      const record = validateLedgerRecord(parsed);
+      if (allowed !== null && !allowed.has(record.recordKind)) {
+        fail(`recordKind ${record.recordKind} is not allowed in this ledger.`);
+      }
+      if (line !== stableCanonicalJson(record)) fail("record is not encoded as canonical JSON.");
+      return record;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      fail(`ledger JSONL line ${lineNumber} is invalid: ${detail}`);
+    }
+  });
+}
+function planLedgerAppend(existingValues, candidateValue, conflictDetectedAt) {
+  const existingRecords = existingValues.map((record) => validateLedgerRecord(record));
+  const candidate = validateLedgerRecord(candidateValue);
+  const duplicate = existingRecords.find((record) => record.id === candidate.id);
+  if (duplicate !== void 0) {
+    return { status: "duplicate", candidate, existing: duplicate, recordsToAppend: [], serializedAppend: "" };
+  }
+  const candidateIdentity = externalClaimIdentity(candidate);
+  const conflictWith = existingRecords.find(
+    (record) => record.recordKind !== "conflict" && externalClaimIdentity(record) === candidateIdentity
+  );
+  if (conflictWith !== void 0) {
+    const conflict = createLedgerConflictRecord({
+      existing: conflictWith,
+      candidate,
+      reason: `Candidate ${candidate.id} conflicts with ${conflictWith.id} for the same external identity.`,
+      detectedAt: conflictDetectedAt
+    });
+    return {
+      status: "conflict",
+      candidate,
+      existing: conflictWith,
+      conflict,
+      recordsToAppend: [conflict],
+      serializedAppend: serializeLedgerRecord(conflict)
+    };
+  }
+  return {
+    status: "append",
+    candidate,
+    recordsToAppend: [candidate],
+    serializedAppend: serializeLedgerRecord(candidate)
+  };
+}
+function blocked(code, message, evidence = [], reviews = []) {
+  return {
+    ok: false,
+    code,
+    message,
+    evidenceIds: evidence.map(({ id }) => id),
+    reviewIds: reviews.map(({ id }) => id)
+  };
+}
+function duplicateId(records) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const record of records) {
+    if (seen.has(record.id)) return record.id;
+    seen.add(record.id);
+  }
+  return null;
+}
+function validateFreshnessLimit(value, field) {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > EVIDENCE_LEDGER_LIMITS.maximumFreshnessMs) {
+    fail(`${field} must be a positive integer no greater than ${EVIDENCE_LEDGER_LIMITS.maximumFreshnessMs}.`);
+  }
+  return value;
+}
+function timestampIsFresh(timestamp, now, maximumAgeMs) {
+  const age = Date.parse(now) - Date.parse(timestamp);
+  return age >= 0 && age <= maximumAgeMs;
+}
+function normalizedOriginRule(ruleValue, field) {
+  const rule = objectValue(ruleValue, field);
+  exactKeys(rule, field, ["pathPrefixes", "runtimeOrigins", "actors"]);
+  if (!Array.isArray(rule.pathPrefixes) || rule.pathPrefixes.length > 64) {
+    fail(`${field}.pathPrefixes must be an array with at most 64 entries.`);
+  }
+  if (!Array.isArray(rule.runtimeOrigins) || rule.runtimeOrigins.length > 64) {
+    fail(`${field}.runtimeOrigins must be an array with at most 64 entries.`);
+  }
+  if (!Array.isArray(rule.actors) || rule.actors.length > 64) {
+    fail(`${field}.actors must be an array with at most 64 entries.`);
+  }
+  const pathPrefixes = rule.pathPrefixes.map((path) => normalizeLedgerPath(path));
+  const runtimeOrigins = rule.runtimeOrigins.map((origin) => normalizeRuntimeOrigin(origin));
+  const actors = rule.actors.map(
+    (actor) => normalizedLabel(actor, `${field}.actor`, EVIDENCE_LEDGER_LIMITS.actorCharacters)
+  );
+  if (new Set(pathPrefixes).size !== pathPrefixes.length || new Set(runtimeOrigins).size !== runtimeOrigins.length) {
+    fail(`${field} contains duplicate trusted origins.`);
+  }
+  if (new Set(actors).size !== actors.length) fail(`${field} contains duplicate actors.`);
+  return { pathPrefixes, runtimeOrigins, actors };
+}
+function sourceMatchesRule(source, actor, rule) {
+  if (!rule.actors.includes(actor)) return false;
+  if (source.path !== void 0) {
+    const path = source.path;
+    return rule.pathPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+  }
+  return rule.runtimeOrigins.includes(source.runtimeOrigin);
+}
+function currentSourceHash(hashes, source) {
+  const identity = evidenceSourceIdentity(source);
+  if (!Object.prototype.hasOwnProperty.call(hashes, identity)) return { status: "missing" };
+  return { status: "present", hash: hashString(hashes[identity], `current source hash for ${identity}`) };
+}
+function resolveFreshApprovedSelection(input) {
+  let evidenceRecords;
+  let reviewRecords;
+  let conflictRecords;
+  let session;
+  let now;
+  let maxEvidenceAgeMs;
+  let maxReviewAgeMs;
+  let originRules;
+  try {
+    evidenceRecords = input.evidenceRecords.map((record) => validateEvidenceRecord(record));
+    reviewRecords = input.reviewRecords.map((record) => validateEvidenceReviewRecord(record));
+    conflictRecords = (input.conflictRecords ?? []).map((record) => validateLedgerConflictRecord(record));
+    session = normalizedLabel(
+      input.expectedSessionOrConcern,
+      "expectedSessionOrConcern",
+      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
+    );
+    now = canonicalTimestamp(input.now, "now");
+    maxEvidenceAgeMs = validateFreshnessLimit(input.maxEvidenceAgeMs, "maxEvidenceAgeMs");
+    maxReviewAgeMs = validateFreshnessLimit(input.maxReviewAgeMs, "maxReviewAgeMs");
+    originRules = {
+      "player-declaration": normalizedOriginRule(
+        input.originPolicy["player-declaration"],
+        "originPolicy.player-declaration"
+      ),
+      "dm-selection-live-handoff": normalizedOriginRule(
+        input.originPolicy["dm-selection-live-handoff"],
+        "originPolicy.dm-selection-live-handoff"
+      )
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return blocked("malformed", `Selection evidence is malformed: ${detail}`);
+  }
+  const selections = evidenceRecords.filter(
+    (record) => record.evidenceType === "selection" && record.sessionOrConcern === session
+  );
+  if (selections.length === 0) {
+    return blocked("missing", `No selection evidence exists for ${session}; capture and review an explicit selection.`);
+  }
+  const repeatedEvidenceId = duplicateId(selections);
+  if (repeatedEvidenceId !== null) {
+    return blocked(
+      "duplicate",
+      `Selection evidence ${repeatedEvidenceId} appears more than once; remove or reconcile the duplicated ledger line.`,
+      selections
+    );
+  }
+  const modes = new Set(selections.map(({ authorityMode }) => authorityMode));
+  if (modes.size > 1) {
+    return blocked(
+      "mixed-mode",
+      `Selection evidence for ${session} mixes player-declaration and dm-selection-live-handoff authority; reconcile to one mode.`,
+      selections
+    );
+  }
+  for (const selection2 of selections) {
+    if (!isSelectionMode(selection2.authorityMode)) {
+      return blocked("malformed", `Selection ${selection2.id} has an unsupported authority mode.`, selections);
+    }
+    if (!sourceMatchesRule(selection2.source, selection2.actor, originRules[selection2.authorityMode])) {
+      return blocked(
+        "spoofed-origin",
+        `Selection ${selection2.id} does not match the allowlisted origin and actor for ${selection2.authorityMode}.`,
+        selections
+      );
+    }
+  }
+  const selectionClaimHashes = new Set(selections.map((selection2) => sha256Hex(externalClaimIdentity(selection2))));
+  const relevantConflicts = conflictRecords.filter((conflict) => selectionClaimHashes.has(conflict.externalIdentityHash));
+  if (relevantConflicts.length > 0) {
+    return blocked(
+      "conflict",
+      `Selection evidence for ${session} has an unresolved external-identity conflict; review the conflict record.`,
+      selections
+    );
+  }
+  if (selections.length > 1) {
+    return blocked(
+      "contradictory",
+      `More than one distinct ${[...modes][0] ?? "selection"} claim exists for ${session}; reconcile the contradictory evidence.`,
+      selections
+    );
+  }
+  const selection = selections[0];
+  if (selection === void 0) return blocked("missing", `No selection evidence exists for ${session}.`);
+  if (!timestampIsFresh(selection.captureTimestamp, now, maxEvidenceAgeMs)) {
+    return blocked(
+      "stale",
+      `Selection ${selection.id} is outside the configured evidence freshness window; capture or reconfirm it.`,
+      selections
+    );
+  }
+  const selectionReviews = reviewRecords.filter(({ evidenceId }) => evidenceId === selection.id);
+  const repeatedReviewId = duplicateId(selectionReviews);
+  if (repeatedReviewId !== null) {
+    return blocked(
+      "duplicate",
+      `Selection review ${repeatedReviewId} appears more than once; reconcile the duplicated ledger line.`,
+      selections,
+      selectionReviews
+    );
+  }
+  for (let index = 0; index < reviewRecords.length; index += 1) {
+    const review2 = reviewRecords[index];
+    if (review2 === void 0) continue;
+    const precedingHash = reviewSetHash(reviewRecords.slice(0, index));
+    if (review2.priorReviewSetHash !== precedingHash) {
+      return blocked(
+        "changed-after-review",
+        `Review ${review2.id} was committed against a different prior review set; reopen the review queue.`,
+        selections,
+        reviewRecords
+      );
+    }
+  }
+  if (selectionReviews.length === 0) {
+    return blocked(
+      "missing",
+      `Selection ${selection.id} is pending review; approve exactly one fresh selection before preparing a RUN.`,
+      selections
+    );
+  }
+  if (selectionReviews.length > 1) {
+    return blocked(
+      "changed-after-review",
+      `Selection ${selection.id} has multiple immutable review decisions; append an explicit reconciliation before use.`,
+      selections,
+      selectionReviews
+    );
+  }
+  const review = selectionReviews[0];
+  if (review === void 0 || review.reviewStatus !== "approved" || review.acceptedSelection === null) {
+    return blocked(
+      "missing",
+      `Selection ${selection.id} does not have one approved review; reopen the review queue.`,
+      selections,
+      selectionReviews
+    );
+  }
+  if (!timestampIsFresh(review.reviewedAt, now, maxReviewAgeMs)) {
+    return blocked(
+      "stale",
+      `Selection review ${review.id} is outside the configured review freshness window; re-review it.`,
+      selections,
+      selectionReviews
+    );
+  }
+  if (review.evidenceFingerprint !== selection.fingerprint || review.sourceSnapshotHashAtReview !== selection.sourceSnapshotHash || stableCanonicalJson(review.acceptedSelection) !== stableCanonicalJson(acceptedSelectionFromEvidenceUnchecked(selection))) {
+    return blocked(
+      "changed-after-review",
+      `Selection ${selection.id} no longer matches its accepted review snapshot; reopen the review.`,
+      selections,
+      selectionReviews
+    );
+  }
+  let sourceHash;
+  try {
+    sourceHash = currentSourceHash(input.currentSourceSnapshotHashes, selection.source);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return blocked("malformed", `Current source hash is malformed: ${detail}`, selections, selectionReviews);
+  }
+  if (sourceHash.status === "missing") {
+    return blocked(
+      "stale",
+      `Current bytes for ${evidenceSourceIdentity(selection.source)} were not supplied; freshness cannot be proven.`,
+      selections,
+      selectionReviews
+    );
+  }
+  if (sourceHash.hash !== selection.sourceSnapshotHash || sourceHash.hash !== review.sourceSnapshotHashAtReview) {
+    return blocked(
+      "changed-source",
+      `Source bytes for selection ${selection.id} changed after capture or review; recapture and re-review.`,
+      selections,
+      selectionReviews
+    );
+  }
+  return { ok: true, evidence: selection, review, acceptedSelection: review.acceptedSelection };
+}
+
+// src/capture-drafts.ts
+var CAPTURE_DRAFT_LIMITS = { count: 10, characters: 65536, totalCharacters: 262144, ageMs: 30 * 864e5 };
+var CAPTURE_KINDS = ["quick", "event", "declaration", "selection", "table-state", "table-fact", "open-question", "ruling", "integration-failure"];
+function newCaptureDraft(kind, scope, values, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  return { version: 1, occurrenceId: (0, import_node_crypto2.randomUUID)(), kind, scope: { ...scope }, createdAt: now, updatedAt: now, submittedAt: null, values: { ...values } };
+}
+function canonicalTime(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+function readCaptureDrafts(value) {
+  if (value === void 0) return [];
+  if (!Array.isArray(value) || value.length > CAPTURE_DRAFT_LIMITS.count || JSON.stringify(value).length > CAPTURE_DRAFT_LIMITS.totalCharacters) {
+    throw new Error("Local capture drafts exceed their storage limit; preserve plugin state before repairing it.");
+  }
+  const ids = /* @__PURE__ */ new Set();
+  for (const draft of value) {
+    if (!draft || draft.version !== 1 || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(draft.occurrenceId) || ids.has(draft.occurrenceId) || !CAPTURE_KINDS.includes(draft.kind) || !canonicalTime(draft.createdAt) || !canonicalTime(draft.updatedAt) || draft.submittedAt !== null && !canonicalTime(draft.submittedAt) || draft.evidenceFingerprint !== void 0 && (typeof draft.evidenceFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(draft.evidenceFingerprint) || draft.submittedAt === null) || !draft.scope || !/^[0-9a-f]{64}$/.test(draft.scope.vault) || ![draft.scope.roomPath, draft.scope.displayName].every((part) => part === null || typeof part === "string" && part.length <= 1024) || draft.scope.roomPath === null !== (draft.scope.displayName === null) || !draft.values || Array.isArray(draft.values) || typeof draft.values !== "object" || Object.keys(draft.values).length > 16 || Object.entries(draft.values).some(([key, field]) => !/^[a-zA-Z][a-zA-Z0-9]*$/.test(key) || typeof field !== "string" && typeof field !== "boolean") || JSON.stringify(draft).length > CAPTURE_DRAFT_LIMITS.characters) {
+      throw new Error("Local capture draft is invalid; preserve plugin state before repairing it.");
+    }
+    ids.add(draft.occurrenceId);
+  }
+  return structuredClone(value);
+}
+function captureDraftBlock(draft, scope, now = Date.now()) {
+  if (draft.scope.vault !== scope.vault) return "This draft belongs to a different vault. Recovery and submission are blocked.";
+  if (draft.scope.roomPath !== scope.roomPath || draft.scope.displayName !== scope.displayName) {
+    return `This draft belongs to ${draft.scope.displayName ?? "the operations inbox"}. Select that original session before recovering it.`;
+  }
+  if (now - Date.parse(draft.updatedAt) > CAPTURE_DRAFT_LIMITS.ageMs || Date.parse(draft.createdAt) > now + 6e4) {
+    return "This draft is stale (over 30 days) or has a future timestamp. Copy its original text and explicitly discard it before starting a new capture.";
+  }
+  return null;
+}
+function captureDraftFieldsBlock(draft, fields) {
+  if (Object.keys(draft.values).length !== fields.length || fields.some((field) => {
+    const value = draft.values[field.id];
+    return typeof value !== (field.type === "toggle" ? "boolean" : "string") || field.type === "select" && !Object.prototype.hasOwnProperty.call(field.options, String(value));
+  })) return "This form's fields have changed. Copy the saved input and explicitly discard it before starting a new capture.";
+  return null;
+}
+function updateCaptureDraft(draft, values, submit = false, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  if (draft.submittedAt !== null && JSON.stringify(values) !== JSON.stringify(draft.values)) {
+    throw new Error("This capture has already been attempted. Retry the unchanged capture, or explicitly discard it and start a new event.");
+  }
+  const next = { ...draft, values: { ...values }, updatedAt: now, submittedAt: draft.submittedAt ?? (submit ? now : null) };
+  readCaptureDrafts([next]);
+  return next;
+}
+function storeCaptureDraft(drafts, draft) {
+  return readCaptureDrafts([...drafts.filter((entry) => entry.occurrenceId !== draft.occurrenceId), draft]);
+}
+function captureProposalId(draft) {
+  return `vc4-capture-${sha256Hex(draft.occurrenceId).slice(0, 24)}`;
+}
 
 // src/paths.ts
 var VAULT_PATHS = {
@@ -69,6 +1314,7 @@ var VAULT_PATHS = {
   mapRegistry: "1-Campaign/DM/Map Bundles/Map Bundle Registry.md",
   playerPortal: "1-Campaign/Party/Player Portal.md",
   quickSearch: "1-Campaign/DM/Quick Search.md",
+  campaignGaps: "1-Campaign/DM/Quest Dependency Graph.md",
   vaultHealth: "1-Campaign/DM/Vault Health.md",
   quickCapture: "1-Campaign/DM/Operations Inbox/Quick Capture.md",
   sessionsBase: "1-Campaign/DM/Databases/Sessions Database.base",
@@ -1804,7 +3050,8 @@ function buildEntityIndex(files) {
       tags,
       status: firstMetadataString(frontmatter2, STATUS_FIELDS[type]),
       audience: metadataBadge(frontmatter2, "audience"),
-      canonStatus: metadataBadge(frontmatter2, "canon_status")
+      canonStatus: metadataBadge(frontmatter2, "canon_status"),
+      retrievalScope: firstMetadataString(frontmatter2, ["retrieval_scope"])
     });
   }
   return [...entries.values()].sort(
@@ -1890,7 +3137,7 @@ function filterEntityIndex(index, filters = {}) {
 }
 
 // src/operating.ts
-var import_node_crypto = require("node:crypto");
+var import_node_crypto3 = require("node:crypto");
 var CONTEXT_PROFILES = [
   {
     id: "player-safe",
@@ -2403,7 +3650,7 @@ function contentMatchesExpected(current, expected) {
   return current === expected;
 }
 function contentHash(contents) {
-  return (0, import_node_crypto.createHash)("sha256").update(contents, "utf8").digest("hex");
+  return (0, import_node_crypto3.createHash)("sha256").update(contents, "utf8").digest("hex");
 }
 function validateEvidenceReadPath(value) {
   const path = normalizeVaultPath(value);
@@ -3121,1183 +4368,8 @@ ${runSelectionEvidenceMarkdown(selectionEvidence)}- **Current-state facts used:*
   return proposal;
 }
 
-// src/evidence-ledger.ts
-var import_node_crypto2 = require("node:crypto");
-var EVIDENCE_LEDGER_SCHEMA_VERSION = 1;
-var EVIDENCE_TYPES = [
-  "table-fact",
-  "selection",
-  "open-question",
-  "ruling",
-  "integration-failure"
-];
-var AUTHORITY_MODES = [
-  "played-observation",
-  "explicit-human-confirmation",
-  "player-declaration",
-  "dm-selection-live-handoff",
-  "dm-ruling"
-];
-var SELECTION_AUTHORITY_MODES = ["player-declaration", "dm-selection-live-handoff"];
-var REVIEW_STATUSES = ["pending", "approved", "rejected", "conflicted", "stale", "superseded"];
-var EVIDENCE_AUDIENCES = ["dm", "players", "both"];
-var PROPOSAL_CLAIM_CLASSES = ["observed", "confirmed", "inferred-consequence", "operational"];
-var EVIDENCE_LEDGER_LIMITS = {
-  actorCharacters: 160,
-  sessionOrConcernCharacters: 240,
-  pathCharacters: 1024,
-  runtimeOriginCharacters: 256,
-  payloadCharacters: 32768,
-  reasonCharacters: 2048,
-  valueCharacters: 65536,
-  diffCharacters: 131072,
-  operationCharacters: 128,
-  mutationIdCharacters: 256,
-  idsPerRecord: 128,
-  backlinksPerProposal: 512,
-  recordsPerJsonl: 1e5,
-  jsonlBytes: 64 * 1024 * 1024,
-  lineBytes: 512 * 1024,
-  maximumFreshnessMs: 366 * 24 * 60 * 60 * 1e3
-};
-var HASH_PATTERN = /^[0-9a-f]{64}$/u;
-var RECORD_ID_PATTERN = /^vc4-(evidence|review|proposal|receipt|conflict)-[0-9a-f]{24}$/u;
-var SAFE_RUNTIME_ORIGIN_PATTERN = /^[a-z][a-z0-9+.-]*:[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
-var SAFE_OPERATION_PATTERN = /^[a-z][a-z0-9.-]*$/u;
-var MANAGED_ROOTS = /* @__PURE__ */ new Set(["1-Campaign", "2-World", "3-Library", "9-System"]);
-var textEncoder = new TextEncoder();
-function fail(message) {
-  throw new Error(message);
-}
-function isPlainObject(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-function canonicalFragment(value, seen) {
-  if (value === null) return "null";
-  if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) fail("Canonical JSON does not permit non-finite numbers.");
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    if (seen.has(value)) fail("Canonical JSON does not permit cyclic arrays.");
-    seen.add(value);
-    const serialized = `[${value.map((entry) => canonicalFragment(entry, seen)).join(",")}]`;
-    seen.delete(value);
-    return serialized;
-  }
-  if (isPlainObject(value)) {
-    if (seen.has(value)) fail("Canonical JSON does not permit cyclic objects.");
-    seen.add(value);
-    const serialized = `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalFragment(value[key], seen)}`).join(",")}}`;
-    seen.delete(value);
-    return serialized;
-  }
-  fail(`Canonical JSON does not permit values of type ${typeof value}.`);
-}
-function stableCanonicalJson(value) {
-  return canonicalFragment(value, /* @__PURE__ */ new Set());
-}
-function sha256Hex(value) {
-  return (0, import_node_crypto2.createHash)("sha256").update(value, "utf8").digest("hex");
-}
-function canonicalContentHash(value) {
-  return sha256Hex(stableCanonicalJson(value));
-}
-function assertNoUnpairedSurrogates(value, field) {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code >= 55296 && code <= 56319) {
-      const next = value.charCodeAt(index + 1);
-      if (!(next >= 56320 && next <= 57343)) fail(`${field} contains an unpaired Unicode surrogate.`);
-      index += 1;
-    } else if (code >= 56320 && code <= 57343) {
-      fail(`${field} contains an unpaired Unicode surrogate.`);
-    }
-  }
-}
-function assertPrintable(value, field, allowLineBreaks) {
-  assertNoUnpairedSurrogates(value, field);
-  const prohibited = allowLineBreaks ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u : /[\u0000-\u001f\u007f]/u;
-  if (prohibited.test(value)) fail(`${field} contains prohibited control characters.`);
-  if (value.includes("\r")) fail(`${field} must use LF rather than CR line endings.`);
-}
-function boundedString(value, field, maximum, options = {}) {
-  if (typeof value !== "string") fail(`${field} must be a string.`);
-  if (value.length > maximum) fail(`${field} exceeds the ${maximum}-character limit.`);
-  assertPrintable(value, field, options.lineBreaks === true);
-  if (options.empty !== true && value.trim().length === 0) fail(`${field} must not be empty.`);
-  return value;
-}
-function normalizedLabel(value, field, maximum) {
-  const input = boundedString(value, field, maximum);
-  const normalized = input.normalize("NFC").trim();
-  if (normalized.length === 0) fail(`${field} must not be empty.`);
-  return normalized;
-}
-function validateNormalizedLabel(value, field, maximum) {
-  const normalized = normalizedLabel(value, field, maximum);
-  if (value !== normalized) fail(`${field} is not in normalized form.`);
-  return normalized;
-}
-function hashString(value, field) {
-  const hash = boundedString(value, field, 64);
-  if (!HASH_PATTERN.test(hash)) fail(`${field} must be a 64-character lowercase SHA-256 hash.`);
-  return hash;
-}
-function canonicalTimestamp(value, field) {
-  const timestamp = boundedString(value, field, 24);
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(timestamp)) {
-    fail(`${field} must be a canonical UTC timestamp with millisecond precision.`);
-  }
-  const parsed = new Date(timestamp);
-  if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString() !== timestamp) {
-    fail(`${field} is not a valid canonical UTC timestamp.`);
-  }
-  return timestamp;
-}
-function literal(value, field, values) {
-  if (typeof value !== "string" || !values.includes(value)) {
-    fail(`${field} must be one of: ${values.join(", ")}.`);
-  }
-  return value;
-}
-function objectValue(value, field) {
-  if (!isPlainObject(value)) fail(`${field} must be a plain object.`);
-  return value;
-}
-function exactKeys(value, field, required, optional = []) {
-  const allowed = /* @__PURE__ */ new Set([...required, ...optional]);
-  for (const key of required) {
-    if (!Object.prototype.hasOwnProperty.call(value, key)) fail(`${field} is missing required field ${key}.`);
-  }
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) fail(`${field} contains unsupported field ${key}.`);
-  }
-}
-function uniqueSortedStrings(values, field, maximum, validator, allowEmpty = false) {
-  if (!Array.isArray(values)) fail(`${field} must be an array.`);
-  if (!allowEmpty && values.length === 0) fail(`${field} must contain at least one entry.`);
-  if (values.length > maximum) fail(`${field} exceeds the ${maximum}-entry limit.`);
-  const normalized = values.map((entry) => validator(entry));
-  if (new Set(normalized).size !== normalized.length) fail(`${field} must contain unique entries.`);
-  return [...normalized].sort((left, right) => left.localeCompare(right, "en-US"));
-}
-function normalizeLedgerPath(value) {
-  const path = normalizedLabel(value, "source path", EVIDENCE_LEDGER_LIMITS.pathCharacters);
-  if (path.startsWith("/") || path.endsWith("/") || path.includes("\\") || path.includes("//")) {
-    fail("source path must be a normalized vault-relative path using single forward slashes.");
-  }
-  const segments = path.split("/");
-  if (!MANAGED_ROOTS.has(segments[0] ?? "")) fail("source path must remain below one of the four managed roots.");
-  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
-    fail("source path contains an unsafe path segment.");
-  }
-  if (segments.some((segment) => segment.toLocaleLowerCase("en-US") === ".obsidian")) {
-    fail("source path cannot target Obsidian configuration state.");
-  }
-  return path;
-}
-function validateLedgerPath(value, field = "source path") {
-  const normalized = normalizeLedgerPath(value);
-  if (value !== normalized) fail(`${field} is not in normalized form.`);
-  return normalized;
-}
-function normalizeRuntimeOrigin(value) {
-  const origin = normalizedLabel(value, "runtime origin", EVIDENCE_LEDGER_LIMITS.runtimeOriginCharacters);
-  if (!SAFE_RUNTIME_ORIGIN_PATTERN.test(origin)) {
-    fail("runtime origin must be a bounded explicit origin such as control-plane:selection-modal.");
-  }
-  return origin;
-}
-function validateRuntimeOrigin(value) {
-  const normalized = normalizeRuntimeOrigin(value);
-  if (value !== normalized) fail("runtime origin is not in normalized form.");
-  return normalized;
-}
-function normalizeSource(value) {
-  const source = objectValue(value, "source");
-  exactKeys(source, "source", [], ["path", "runtimeOrigin"]);
-  const hasPath = Object.prototype.hasOwnProperty.call(source, "path");
-  const hasRuntime = Object.prototype.hasOwnProperty.call(source, "runtimeOrigin");
-  if (hasPath === hasRuntime) fail("source must contain exactly one of path or runtimeOrigin.");
-  return hasPath ? { path: normalizeLedgerPath(source.path) } : { runtimeOrigin: normalizeRuntimeOrigin(source.runtimeOrigin) };
-}
-function validateSource(value) {
-  const source = objectValue(value, "source");
-  exactKeys(source, "source", [], ["path", "runtimeOrigin"]);
-  const hasPath = Object.prototype.hasOwnProperty.call(source, "path");
-  const hasRuntime = Object.prototype.hasOwnProperty.call(source, "runtimeOrigin");
-  if (hasPath === hasRuntime) fail("source must contain exactly one of path or runtimeOrigin.");
-  return hasPath ? { path: validateLedgerPath(source.path) } : { runtimeOrigin: validateRuntimeOrigin(source.runtimeOrigin) };
-}
-function evidenceSourceIdentity(source) {
-  const validated = validateSource(source);
-  return "path" in validated ? `path:${validated.path}` : `runtime:${validated.runtimeOrigin}`;
-}
-function recordId(value, expectedKind) {
-  const id = boundedString(value, "record id", 48);
-  const match = RECORD_ID_PATTERN.exec(id);
-  if (!match) fail("record id must use vc4-<kind>-<24 lowercase hex> format.");
-  if (expectedKind !== void 0 && match[1] !== expectedKind) fail(`record id kind must be ${expectedKind}.`);
-  return id;
-}
-function createRecordId(kind, identityPayload) {
-  return `vc4-${kind}-${canonicalContentHash(identityPayload).slice(0, 24)}`;
-}
-function recordFingerprint(recordWithoutFingerprint) {
-  return canonicalContentHash(recordWithoutFingerprint);
-}
-function evidenceIdentity(record) {
-  return {
-    schemaVersion: record.schemaVersion,
-    recordKind: record.recordKind,
-    evidenceType: record.evidenceType,
-    authorityMode: record.authorityMode,
-    audience: record.audience,
-    actor: record.actor,
-    sessionOrConcern: record.sessionOrConcern,
-    source: record.source,
-    sourceSnapshotHash: record.sourceSnapshotHash,
-    payloadVerbatim: record.payloadVerbatim
-  };
-}
-function reviewDisposition(status) {
-  switch (status) {
-    case "approved":
-      return "accepted";
-    case "rejected":
-      return "rejected";
-    case "conflicted":
-      return "conflict-recorded";
-    case "stale":
-      return "stale";
-    case "superseded":
-      return "superseded";
-  }
-}
-function isSelectionMode(value) {
-  return SELECTION_AUTHORITY_MODES.includes(value);
-}
-function assertEvidenceAuthorityCompatibility(evidenceType, authorityMode) {
-  if (evidenceType === "selection" && !isSelectionMode(authorityMode)) {
-    fail("selection evidence requires player-declaration or dm-selection-live-handoff authority.");
-  }
-  if (evidenceType !== "selection" && isSelectionMode(authorityMode)) {
-    fail("selection authority modes cannot be used for non-selection evidence.");
-  }
-}
-function createEvidenceRecord(input) {
-  const evidenceType = literal(input.evidenceType, "evidenceType", EVIDENCE_TYPES);
-  const authorityMode = literal(input.authorityMode, "authorityMode", AUTHORITY_MODES);
-  assertEvidenceAuthorityCompatibility(evidenceType, authorityMode);
-  const core = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "evidence",
-    evidenceType,
-    authorityMode,
-    audience: literal(input.audience, "audience", EVIDENCE_AUDIENCES),
-    actor: normalizedLabel(input.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
-    sessionOrConcern: normalizedLabel(
-      input.sessionOrConcern,
-      "sessionOrConcern",
-      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
-    ),
-    source: normalizeSource(input.source),
-    sourceSnapshotHash: hashString(input.sourceSnapshotHash, "sourceSnapshotHash"),
-    payloadVerbatim: boundedString(
-      input.payloadVerbatim,
-      "payloadVerbatim",
-      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
-      { lineBreaks: true }
-    )
-  };
-  const id = createRecordId("evidence", evidenceIdentity(core));
-  const withoutFingerprint = {
-    ...core,
-    id,
-    captureTimestamp: canonicalTimestamp(input.captureTimestamp, "captureTimestamp"),
-    disposition: "pending",
-    reviewStatus: "pending"
-  };
-  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
-}
-function validateEvidenceRecord(value) {
-  const object = objectValue(value, "evidence record");
-  exactKeys(object, "evidence record", [
-    "schemaVersion",
-    "recordKind",
-    "id",
-    "evidenceType",
-    "authorityMode",
-    "audience",
-    "actor",
-    "sessionOrConcern",
-    "source",
-    "sourceSnapshotHash",
-    "payloadVerbatim",
-    "captureTimestamp",
-    "disposition",
-    "reviewStatus",
-    "fingerprint"
-  ]);
-  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("evidence record schemaVersion must be 1.");
-  if (object.recordKind !== "evidence") fail("evidence record recordKind must be evidence.");
-  const evidenceType = literal(object.evidenceType, "evidenceType", EVIDENCE_TYPES);
-  const authorityMode = literal(object.authorityMode, "authorityMode", AUTHORITY_MODES);
-  assertEvidenceAuthorityCompatibility(evidenceType, authorityMode);
-  const record = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "evidence",
-    id: recordId(object.id, "evidence"),
-    evidenceType,
-    authorityMode,
-    audience: literal(object.audience, "audience", EVIDENCE_AUDIENCES),
-    actor: validateNormalizedLabel(object.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
-    sessionOrConcern: validateNormalizedLabel(
-      object.sessionOrConcern,
-      "sessionOrConcern",
-      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
-    ),
-    source: validateSource(object.source),
-    sourceSnapshotHash: hashString(object.sourceSnapshotHash, "sourceSnapshotHash"),
-    payloadVerbatim: boundedString(
-      object.payloadVerbatim,
-      "payloadVerbatim",
-      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
-      { lineBreaks: true }
-    ),
-    captureTimestamp: canonicalTimestamp(object.captureTimestamp, "captureTimestamp"),
-    disposition: literal(object.disposition, "disposition", ["pending"]),
-    reviewStatus: literal(object.reviewStatus, "reviewStatus", ["pending"]),
-    fingerprint: hashString(object.fingerprint, "fingerprint")
-  };
-  const expectedId = createRecordId("evidence", evidenceIdentity(record));
-  if (record.id !== expectedId) fail("evidence record id does not match its canonical identity payload.");
-  const { fingerprint: _fingerprint, ...withoutFingerprint } = record;
-  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
-    fail("evidence record fingerprint does not match its canonical content.");
-  }
-  return record;
-}
-function acceptedSelectionFromEvidenceUnchecked(evidence) {
-  if (evidence.evidenceType !== "selection" || !isSelectionMode(evidence.authorityMode)) {
-    fail("Only selection evidence can produce an accepted selection snapshot.");
-  }
-  return {
-    evidenceId: evidence.id,
-    authorityMode: evidence.authorityMode,
-    audience: evidence.audience,
-    actor: evidence.actor,
-    source: evidence.source,
-    sessionOrConcern: evidence.sessionOrConcern,
-    payloadVerbatim: evidence.payloadVerbatim,
-    captureTimestamp: evidence.captureTimestamp,
-    sourceSnapshotHash: evidence.sourceSnapshotHash,
-    disposition: "accepted",
-    reviewStatus: "approved",
-    evidenceFingerprint: evidence.fingerprint
-  };
-}
-function validateAcceptedSelection(value) {
-  const object = objectValue(value, "accepted selection snapshot");
-  exactKeys(object, "accepted selection snapshot", [
-    "evidenceId",
-    "authorityMode",
-    "audience",
-    "actor",
-    "source",
-    "sessionOrConcern",
-    "payloadVerbatim",
-    "captureTimestamp",
-    "sourceSnapshotHash",
-    "disposition",
-    "reviewStatus",
-    "evidenceFingerprint"
-  ]);
-  return {
-    evidenceId: recordId(object.evidenceId, "evidence"),
-    authorityMode: literal(object.authorityMode, "accepted selection authorityMode", SELECTION_AUTHORITY_MODES),
-    audience: literal(object.audience, "accepted selection audience", EVIDENCE_AUDIENCES),
-    actor: validateNormalizedLabel(object.actor, "accepted selection actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
-    source: validateSource(object.source),
-    sessionOrConcern: validateNormalizedLabel(
-      object.sessionOrConcern,
-      "accepted selection sessionOrConcern",
-      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
-    ),
-    payloadVerbatim: boundedString(
-      object.payloadVerbatim,
-      "accepted selection payloadVerbatim",
-      EVIDENCE_LEDGER_LIMITS.payloadCharacters,
-      { lineBreaks: true }
-    ),
-    captureTimestamp: canonicalTimestamp(object.captureTimestamp, "accepted selection captureTimestamp"),
-    sourceSnapshotHash: hashString(object.sourceSnapshotHash, "accepted selection sourceSnapshotHash"),
-    disposition: literal(object.disposition, "accepted selection disposition", ["accepted"]),
-    reviewStatus: literal(object.reviewStatus, "accepted selection reviewStatus", ["approved"]),
-    evidenceFingerprint: hashString(object.evidenceFingerprint, "accepted selection evidenceFingerprint")
-  };
-}
-function reviewSetHash(reviews) {
-  const validated = reviews.map((review) => validateEvidenceReviewRecord(review));
-  return canonicalContentHash(validated.map(({ id, fingerprint }) => ({ id, fingerprint })));
-}
-function createEvidenceReviewPreview(evidenceValue, currentSourceSnapshotHashValue, priorReviews) {
-  const evidence = validateEvidenceRecord(evidenceValue);
-  const currentSourceSnapshotHash = hashString(currentSourceSnapshotHashValue, "currentSourceSnapshotHash");
-  if (currentSourceSnapshotHash !== evidence.sourceSnapshotHash) {
-    fail("Source changed before review preview; capture fresh evidence before reviewing.");
-  }
-  return {
-    evidenceId: evidence.id,
-    evidenceFingerprint: evidence.fingerprint,
-    sourceSnapshotHash: currentSourceSnapshotHash,
-    priorReviewSetHash: reviewSetHash(priorReviews)
-  };
-}
-function createEvidenceReviewRecord(input) {
-  const evidence = validateEvidenceRecord(input.evidence);
-  const reviewStatus = literal(input.reviewStatus, "reviewStatus", REVIEW_STATUSES.filter((status) => status !== "pending"));
-  const currentSourceSnapshotHash = hashString(input.currentSourceSnapshotHash, "currentSourceSnapshotHash");
-  const currentReviewSetHash = reviewSetHash(input.priorReviews);
-  if (input.preview.evidenceId !== evidence.id || input.preview.evidenceFingerprint !== evidence.fingerprint) {
-    fail("Evidence changed after review preview; reopen the review.");
-  }
-  if (input.preview.sourceSnapshotHash !== evidence.sourceSnapshotHash || currentSourceSnapshotHash !== input.preview.sourceSnapshotHash) {
-    fail("Source changed after review preview; capture fresh evidence and reopen the review.");
-  }
-  if (input.preview.priorReviewSetHash !== currentReviewSetHash) {
-    fail("Review set changed after review preview; reopen the review.");
-  }
-  const acceptedSelection = reviewStatus === "approved" && evidence.evidenceType === "selection" ? acceptedSelectionFromEvidenceUnchecked(evidence) : null;
-  const core = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "review",
-    evidenceId: evidence.id,
-    evidenceFingerprint: evidence.fingerprint,
-    reviewStatus,
-    disposition: reviewDisposition(reviewStatus),
-    reviewer: normalizedLabel(input.reviewer, "reviewer", EVIDENCE_LEDGER_LIMITS.actorCharacters),
-    sourceSnapshotHashAtReview: currentSourceSnapshotHash,
-    priorReviewSetHash: currentReviewSetHash,
-    reason: normalizedLabel(input.reason, "reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
-    acceptedSelection
-  };
-  const identity = { ...core };
-  const id = createRecordId("review", identity);
-  const withoutFingerprint = {
-    ...core,
-    id,
-    reviewedAt: canonicalTimestamp(input.reviewedAt, "reviewedAt")
-  };
-  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
-}
-function validateEvidenceReviewRecord(value) {
-  const object = objectValue(value, "review record");
-  exactKeys(object, "review record", [
-    "schemaVersion",
-    "recordKind",
-    "id",
-    "evidenceId",
-    "evidenceFingerprint",
-    "reviewStatus",
-    "disposition",
-    "reviewer",
-    "reviewedAt",
-    "sourceSnapshotHashAtReview",
-    "priorReviewSetHash",
-    "reason",
-    "acceptedSelection",
-    "fingerprint"
-  ]);
-  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("review record schemaVersion must be 1.");
-  if (object.recordKind !== "review") fail("review record recordKind must be review.");
-  const reviewStatus = literal(
-    object.reviewStatus,
-    "reviewStatus",
-    REVIEW_STATUSES.filter((status) => status !== "pending")
-  );
-  const disposition = literal(object.disposition, "review disposition", [
-    "accepted",
-    "rejected",
-    "conflict-recorded",
-    "stale",
-    "superseded"
-  ]);
-  if (disposition !== reviewDisposition(reviewStatus)) fail("review disposition does not match reviewStatus.");
-  const acceptedSelection = object.acceptedSelection === null ? null : validateAcceptedSelection(object.acceptedSelection);
-  if (reviewStatus !== "approved" && acceptedSelection !== null) {
-    fail("Only an approved selection review may contain an accepted selection snapshot.");
-  }
-  const record = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "review",
-    id: recordId(object.id, "review"),
-    evidenceId: recordId(object.evidenceId, "evidence"),
-    evidenceFingerprint: hashString(object.evidenceFingerprint, "evidenceFingerprint"),
-    reviewStatus,
-    disposition,
-    reviewer: validateNormalizedLabel(object.reviewer, "reviewer", EVIDENCE_LEDGER_LIMITS.actorCharacters),
-    reviewedAt: canonicalTimestamp(object.reviewedAt, "reviewedAt"),
-    sourceSnapshotHashAtReview: hashString(object.sourceSnapshotHashAtReview, "sourceSnapshotHashAtReview"),
-    priorReviewSetHash: hashString(object.priorReviewSetHash, "priorReviewSetHash"),
-    reason: validateNormalizedLabel(object.reason, "reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
-    acceptedSelection,
-    fingerprint: hashString(object.fingerprint, "fingerprint")
-  };
-  const { id: _id, reviewedAt: _reviewedAt, fingerprint: _fingerprint, ...identity } = record;
-  const expectedId = createRecordId("review", identity);
-  if (record.id !== expectedId) fail("review record id does not match its canonical identity payload.");
-  const { fingerprint: _ignored, ...withoutFingerprint } = record;
-  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
-    fail("review record fingerprint does not match its canonical content.");
-  }
-  return record;
-}
-function evidenceIdValue(value) {
-  return recordId(value, "evidence");
-}
-function createCanonProposalRecord(input) {
-  const core = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "proposal",
-    evidenceIds: uniqueSortedStrings(
-      input.evidenceIds,
-      "evidenceIds",
-      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
-      evidenceIdValue
-    ),
-    targetPath: normalizeLedgerPath(input.targetPath),
-    targetVersionHash: hashString(input.targetVersionHash, "targetVersionHash"),
-    currentValue: boundedString(input.currentValue, "currentValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
-      empty: true,
-      lineBreaks: true
-    }),
-    proposedValue: boundedString(input.proposedValue, "proposedValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
-      empty: true,
-      lineBreaks: true
-    }),
-    exactDiff: boundedString(input.exactDiff, "exactDiff", EVIDENCE_LEDGER_LIMITS.diffCharacters, {
-      lineBreaks: true
-    }),
-    affectedBacklinks: uniqueSortedStrings(
-      input.affectedBacklinks,
-      "affectedBacklinks",
-      EVIDENCE_LEDGER_LIMITS.backlinksPerProposal,
-      (value) => normalizeLedgerPath(value),
-      true
-    ),
-    claimClass: literal(input.claimClass, "claimClass", PROPOSAL_CLAIM_CLASSES),
-    reviewStatus: "pending"
-  };
-  const id = createRecordId("proposal", core);
-  const withoutFingerprint = { ...core, id, createdAt: canonicalTimestamp(input.createdAt, "createdAt") };
-  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
-}
-function validateCanonProposalRecord(value) {
-  const object = objectValue(value, "proposal record");
-  exactKeys(object, "proposal record", [
-    "schemaVersion",
-    "recordKind",
-    "id",
-    "evidenceIds",
-    "targetPath",
-    "targetVersionHash",
-    "currentValue",
-    "proposedValue",
-    "exactDiff",
-    "affectedBacklinks",
-    "claimClass",
-    "reviewStatus",
-    "createdAt",
-    "fingerprint"
-  ]);
-  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("proposal record schemaVersion must be 1.");
-  if (object.recordKind !== "proposal") fail("proposal record recordKind must be proposal.");
-  const record = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "proposal",
-    id: recordId(object.id, "proposal"),
-    evidenceIds: uniqueSortedStrings(
-      object.evidenceIds,
-      "evidenceIds",
-      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
-      evidenceIdValue
-    ),
-    targetPath: validateLedgerPath(object.targetPath, "targetPath"),
-    targetVersionHash: hashString(object.targetVersionHash, "targetVersionHash"),
-    currentValue: boundedString(object.currentValue, "currentValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
-      empty: true,
-      lineBreaks: true
-    }),
-    proposedValue: boundedString(object.proposedValue, "proposedValue", EVIDENCE_LEDGER_LIMITS.valueCharacters, {
-      empty: true,
-      lineBreaks: true
-    }),
-    exactDiff: boundedString(object.exactDiff, "exactDiff", EVIDENCE_LEDGER_LIMITS.diffCharacters, {
-      lineBreaks: true
-    }),
-    affectedBacklinks: uniqueSortedStrings(
-      object.affectedBacklinks,
-      "affectedBacklinks",
-      EVIDENCE_LEDGER_LIMITS.backlinksPerProposal,
-      (entry) => validateLedgerPath(entry, "affected backlink"),
-      true
-    ),
-    claimClass: literal(object.claimClass, "claimClass", PROPOSAL_CLAIM_CLASSES),
-    reviewStatus: literal(object.reviewStatus, "proposal reviewStatus", ["pending"]),
-    createdAt: canonicalTimestamp(object.createdAt, "createdAt"),
-    fingerprint: hashString(object.fingerprint, "fingerprint")
-  };
-  const { id: _id, createdAt: _createdAt, fingerprint: _fingerprint, ...identity } = record;
-  if (record.id !== createRecordId("proposal", identity)) {
-    fail("proposal record id does not match its canonical identity payload.");
-  }
-  const { fingerprint: _ignored, ...withoutFingerprint } = record;
-  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
-    fail("proposal record fingerprint does not match its canonical content.");
-  }
-  return record;
-}
-function subjectIdValue(value) {
-  const id = boundedString(value, "subject id", 256);
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(id)) fail("subject id contains unsupported characters.");
-  return id;
-}
-function createMutationReceiptRecord(input) {
-  const operation = normalizedLabel(input.operation, "operation", EVIDENCE_LEDGER_LIMITS.operationCharacters);
-  if (!SAFE_OPERATION_PATTERN.test(operation)) fail("operation must be a lowercase stable operation identifier.");
-  const core = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "receipt",
-    operation,
-    mutationId: subjectIdValue(
-      boundedString(input.mutationId, "mutationId", EVIDENCE_LEDGER_LIMITS.mutationIdCharacters)
-    ),
-    subjectIds: uniqueSortedStrings(
-      input.subjectIds,
-      "subjectIds",
-      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
-      subjectIdValue
-    ),
-    actor: normalizedLabel(input.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
-    outcome: "success",
-    resultHash: hashString(input.resultHash, "resultHash")
-  };
-  const id = createRecordId("receipt", core);
-  const withoutFingerprint = { ...core, id, timestamp: canonicalTimestamp(input.timestamp, "timestamp") };
-  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
-}
-function validateMutationReceiptRecord(value) {
-  const object = objectValue(value, "receipt record");
-  exactKeys(object, "receipt record", [
-    "schemaVersion",
-    "recordKind",
-    "id",
-    "operation",
-    "mutationId",
-    "subjectIds",
-    "actor",
-    "timestamp",
-    "outcome",
-    "resultHash",
-    "fingerprint"
-  ]);
-  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("receipt record schemaVersion must be 1.");
-  if (object.recordKind !== "receipt") fail("receipt record recordKind must be receipt.");
-  const operation = validateNormalizedLabel(
-    object.operation,
-    "operation",
-    EVIDENCE_LEDGER_LIMITS.operationCharacters
-  );
-  if (!SAFE_OPERATION_PATTERN.test(operation)) fail("operation must be a lowercase stable operation identifier.");
-  const record = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "receipt",
-    id: recordId(object.id, "receipt"),
-    operation,
-    mutationId: subjectIdValue(object.mutationId),
-    subjectIds: uniqueSortedStrings(
-      object.subjectIds,
-      "subjectIds",
-      EVIDENCE_LEDGER_LIMITS.idsPerRecord,
-      subjectIdValue
-    ),
-    actor: validateNormalizedLabel(object.actor, "actor", EVIDENCE_LEDGER_LIMITS.actorCharacters),
-    timestamp: canonicalTimestamp(object.timestamp, "timestamp"),
-    outcome: literal(object.outcome, "receipt outcome", ["success"]),
-    resultHash: hashString(object.resultHash, "resultHash"),
-    fingerprint: hashString(object.fingerprint, "fingerprint")
-  };
-  const { id: _id, timestamp: _timestamp, fingerprint: _fingerprint, ...identity } = record;
-  if (record.id !== createRecordId("receipt", identity)) {
-    fail("receipt record id does not match its canonical identity payload.");
-  }
-  const { fingerprint: _ignored, ...withoutFingerprint } = record;
-  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
-    fail("receipt record fingerprint does not match its canonical content.");
-  }
-  return record;
-}
-function externalClaimIdentity(record) {
-  if (record.recordKind === "evidence" && record.evidenceType === "selection") {
-    return `selection:${record.sessionOrConcern}`;
-  }
-  if (record.recordKind === "proposal") {
-    return `proposal:${record.targetPath}:${record.evidenceIds.join(",")}`;
-  }
-  if (record.recordKind === "review") return `review:${record.evidenceId}:${record.reviewer}`;
-  if (record.recordKind === "receipt") return `receipt:${record.operation}:${record.mutationId}`;
-  return `${record.recordKind}:${record.id}`;
-}
-function createLedgerConflictRecord(input) {
-  const existing = validateLedgerRecord(input.existing);
-  const candidate = validateLedgerRecord(input.candidate);
-  if (candidate.recordKind === "conflict") fail("A conflict record cannot embed another conflict as its candidate.");
-  const existingIdentity = externalClaimIdentity(existing);
-  if (existingIdentity !== externalClaimIdentity(candidate)) {
-    fail("A conflict record requires records that claim the same external identity.");
-  }
-  if (existing.id === candidate.id) fail("Identical record IDs are idempotent duplicates, not conflicts.");
-  const core = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "conflict",
-    conflictType: "external-identity",
-    externalIdentityHash: sha256Hex(existingIdentity),
-    existingRecordId: existing.id,
-    candidateRecordId: candidate.id,
-    existingFingerprint: existing.fingerprint,
-    candidateFingerprint: candidate.fingerprint,
-    candidateRecord: candidate,
-    reason: normalizedLabel(input.reason, "conflict reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
-    disposition: "blocked",
-    reviewStatus: "conflicted"
-  };
-  const id = createRecordId("conflict", core);
-  const withoutFingerprint = { ...core, id, detectedAt: canonicalTimestamp(input.detectedAt, "detectedAt") };
-  return { ...withoutFingerprint, fingerprint: recordFingerprint(withoutFingerprint) };
-}
-function validateLedgerConflictRecord(value) {
-  const object = objectValue(value, "conflict record");
-  exactKeys(object, "conflict record", [
-    "schemaVersion",
-    "recordKind",
-    "id",
-    "conflictType",
-    "externalIdentityHash",
-    "existingRecordId",
-    "candidateRecordId",
-    "existingFingerprint",
-    "candidateFingerprint",
-    "candidateRecord",
-    "reason",
-    "detectedAt",
-    "disposition",
-    "reviewStatus",
-    "fingerprint"
-  ]);
-  if (object.schemaVersion !== EVIDENCE_LEDGER_SCHEMA_VERSION) fail("conflict record schemaVersion must be 1.");
-  if (object.recordKind !== "conflict") fail("conflict record recordKind must be conflict.");
-  const candidateObject = objectValue(object.candidateRecord, "conflict candidate record");
-  let candidateRecord;
-  switch (candidateObject.recordKind) {
-    case "evidence":
-      candidateRecord = validateEvidenceRecord(candidateObject);
-      break;
-    case "review":
-      candidateRecord = validateEvidenceReviewRecord(candidateObject);
-      break;
-    case "proposal":
-      candidateRecord = validateCanonProposalRecord(candidateObject);
-      break;
-    case "receipt":
-      candidateRecord = validateMutationReceiptRecord(candidateObject);
-      break;
-    default:
-      fail("conflict candidate record must be evidence, review, proposal, or receipt.");
-  }
-  const record = {
-    schemaVersion: EVIDENCE_LEDGER_SCHEMA_VERSION,
-    recordKind: "conflict",
-    id: recordId(object.id, "conflict"),
-    conflictType: literal(object.conflictType, "conflictType", ["external-identity"]),
-    externalIdentityHash: hashString(object.externalIdentityHash, "externalIdentityHash"),
-    existingRecordId: recordId(object.existingRecordId),
-    candidateRecordId: recordId(object.candidateRecordId),
-    existingFingerprint: hashString(object.existingFingerprint, "existingFingerprint"),
-    candidateFingerprint: hashString(object.candidateFingerprint, "candidateFingerprint"),
-    candidateRecord,
-    reason: validateNormalizedLabel(object.reason, "conflict reason", EVIDENCE_LEDGER_LIMITS.reasonCharacters),
-    detectedAt: canonicalTimestamp(object.detectedAt, "detectedAt"),
-    disposition: literal(object.disposition, "conflict disposition", ["blocked"]),
-    reviewStatus: literal(object.reviewStatus, "conflict reviewStatus", ["conflicted"]),
-    fingerprint: hashString(object.fingerprint, "fingerprint")
-  };
-  if (record.candidateRecordId !== candidateRecord.id || record.candidateFingerprint !== candidateRecord.fingerprint) {
-    fail("conflict candidate ID or fingerprint does not match the embedded candidate record.");
-  }
-  if (record.externalIdentityHash !== sha256Hex(externalClaimIdentity(candidateRecord))) {
-    fail("conflict external identity does not match the embedded candidate record.");
-  }
-  const { id: _id, detectedAt: _detectedAt, fingerprint: _fingerprint, ...identity } = record;
-  if (record.id !== createRecordId("conflict", identity)) {
-    fail("conflict record id does not match its canonical identity payload.");
-  }
-  const { fingerprint: _ignored, ...withoutFingerprint } = record;
-  if (record.fingerprint !== recordFingerprint(withoutFingerprint)) {
-    fail("conflict record fingerprint does not match its canonical content.");
-  }
-  return record;
-}
-function validateLedgerRecord(value) {
-  const object = objectValue(value, "ledger record");
-  switch (object.recordKind) {
-    case "evidence":
-      return validateEvidenceRecord(object);
-    case "review":
-      return validateEvidenceReviewRecord(object);
-    case "proposal":
-      return validateCanonProposalRecord(object);
-    case "receipt":
-      return validateMutationReceiptRecord(object);
-    case "conflict":
-      return validateLedgerConflictRecord(object);
-    default:
-      fail("ledger record has an unsupported recordKind.");
-  }
-}
-function serializeLedgerRecord(recordValue) {
-  const line = `${stableCanonicalJson(validateLedgerRecord(recordValue))}
-`;
-  if (textEncoder.encode(line).byteLength > EVIDENCE_LEDGER_LIMITS.lineBytes) {
-    fail(`serialized ledger record exceeds the ${EVIDENCE_LEDGER_LIMITS.lineBytes}-byte line limit.`);
-  }
-  return line;
-}
-function parseLedgerJsonl(value, options = {}) {
-  if (typeof value !== "string") fail("ledger JSONL must be a string.");
-  if (textEncoder.encode(value).byteLength > EVIDENCE_LEDGER_LIMITS.jsonlBytes) {
-    fail(`ledger JSONL exceeds the ${EVIDENCE_LEDGER_LIMITS.jsonlBytes}-byte limit.`);
-  }
-  if (value.length === 0) return [];
-  if (value.includes("\r")) fail("ledger JSONL must use LF line endings.");
-  if (!value.endsWith("\n")) fail("ledger JSONL must terminate every record with LF.");
-  const lines = value.slice(0, -1).split("\n");
-  if (lines.length > EVIDENCE_LEDGER_LIMITS.recordsPerJsonl) {
-    fail(`ledger JSONL exceeds the ${EVIDENCE_LEDGER_LIMITS.recordsPerJsonl}-record limit.`);
-  }
-  const allowed = options.allowedRecordKinds === void 0 ? null : new Set(options.allowedRecordKinds);
-  return lines.map((line, index) => {
-    const lineNumber = index + 1;
-    if (line.length === 0) fail(`ledger JSONL line ${lineNumber} is blank.`);
-    if (textEncoder.encode(line).byteLength > EVIDENCE_LEDGER_LIMITS.lineBytes) {
-      fail(`ledger JSONL line ${lineNumber} exceeds the ${EVIDENCE_LEDGER_LIMITS.lineBytes}-byte limit.`);
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(line);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      fail(`ledger JSONL line ${lineNumber} is malformed JSON: ${detail}`);
-    }
-    try {
-      const record = validateLedgerRecord(parsed);
-      if (allowed !== null && !allowed.has(record.recordKind)) {
-        fail(`recordKind ${record.recordKind} is not allowed in this ledger.`);
-      }
-      if (line !== stableCanonicalJson(record)) fail("record is not encoded as canonical JSON.");
-      return record;
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      fail(`ledger JSONL line ${lineNumber} is invalid: ${detail}`);
-    }
-  });
-}
-function planLedgerAppend(existingValues, candidateValue, conflictDetectedAt) {
-  const existingRecords = existingValues.map((record) => validateLedgerRecord(record));
-  const candidate = validateLedgerRecord(candidateValue);
-  const duplicate = existingRecords.find((record) => record.id === candidate.id);
-  if (duplicate !== void 0) {
-    return { status: "duplicate", candidate, existing: duplicate, recordsToAppend: [], serializedAppend: "" };
-  }
-  const candidateIdentity = externalClaimIdentity(candidate);
-  const conflictWith = existingRecords.find(
-    (record) => record.recordKind !== "conflict" && externalClaimIdentity(record) === candidateIdentity
-  );
-  if (conflictWith !== void 0) {
-    const conflict = createLedgerConflictRecord({
-      existing: conflictWith,
-      candidate,
-      reason: `Candidate ${candidate.id} conflicts with ${conflictWith.id} for the same external identity.`,
-      detectedAt: conflictDetectedAt
-    });
-    return {
-      status: "conflict",
-      candidate,
-      existing: conflictWith,
-      conflict,
-      recordsToAppend: [conflict],
-      serializedAppend: serializeLedgerRecord(conflict)
-    };
-  }
-  return {
-    status: "append",
-    candidate,
-    recordsToAppend: [candidate],
-    serializedAppend: serializeLedgerRecord(candidate)
-  };
-}
-function blocked(code, message, evidence = [], reviews = []) {
-  return {
-    ok: false,
-    code,
-    message,
-    evidenceIds: evidence.map(({ id }) => id),
-    reviewIds: reviews.map(({ id }) => id)
-  };
-}
-function duplicateId(records) {
-  const seen = /* @__PURE__ */ new Set();
-  for (const record of records) {
-    if (seen.has(record.id)) return record.id;
-    seen.add(record.id);
-  }
-  return null;
-}
-function validateFreshnessLimit(value, field) {
-  if (!Number.isSafeInteger(value) || value <= 0 || value > EVIDENCE_LEDGER_LIMITS.maximumFreshnessMs) {
-    fail(`${field} must be a positive integer no greater than ${EVIDENCE_LEDGER_LIMITS.maximumFreshnessMs}.`);
-  }
-  return value;
-}
-function timestampIsFresh(timestamp, now, maximumAgeMs) {
-  const age = Date.parse(now) - Date.parse(timestamp);
-  return age >= 0 && age <= maximumAgeMs;
-}
-function normalizedOriginRule(ruleValue, field) {
-  const rule = objectValue(ruleValue, field);
-  exactKeys(rule, field, ["pathPrefixes", "runtimeOrigins", "actors"]);
-  if (!Array.isArray(rule.pathPrefixes) || rule.pathPrefixes.length > 64) {
-    fail(`${field}.pathPrefixes must be an array with at most 64 entries.`);
-  }
-  if (!Array.isArray(rule.runtimeOrigins) || rule.runtimeOrigins.length > 64) {
-    fail(`${field}.runtimeOrigins must be an array with at most 64 entries.`);
-  }
-  if (!Array.isArray(rule.actors) || rule.actors.length > 64) {
-    fail(`${field}.actors must be an array with at most 64 entries.`);
-  }
-  const pathPrefixes = rule.pathPrefixes.map((path) => normalizeLedgerPath(path));
-  const runtimeOrigins = rule.runtimeOrigins.map((origin) => normalizeRuntimeOrigin(origin));
-  const actors = rule.actors.map(
-    (actor) => normalizedLabel(actor, `${field}.actor`, EVIDENCE_LEDGER_LIMITS.actorCharacters)
-  );
-  if (new Set(pathPrefixes).size !== pathPrefixes.length || new Set(runtimeOrigins).size !== runtimeOrigins.length) {
-    fail(`${field} contains duplicate trusted origins.`);
-  }
-  if (new Set(actors).size !== actors.length) fail(`${field} contains duplicate actors.`);
-  return { pathPrefixes, runtimeOrigins, actors };
-}
-function sourceMatchesRule(source, actor, rule) {
-  if (!rule.actors.includes(actor)) return false;
-  if (source.path !== void 0) {
-    const path = source.path;
-    return rule.pathPrefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
-  }
-  return rule.runtimeOrigins.includes(source.runtimeOrigin);
-}
-function currentSourceHash(hashes, source) {
-  const identity = evidenceSourceIdentity(source);
-  if (!Object.prototype.hasOwnProperty.call(hashes, identity)) return { status: "missing" };
-  return { status: "present", hash: hashString(hashes[identity], `current source hash for ${identity}`) };
-}
-function resolveFreshApprovedSelection(input) {
-  let evidenceRecords;
-  let reviewRecords;
-  let conflictRecords;
-  let session;
-  let now;
-  let maxEvidenceAgeMs;
-  let maxReviewAgeMs;
-  let originRules;
-  try {
-    evidenceRecords = input.evidenceRecords.map((record) => validateEvidenceRecord(record));
-    reviewRecords = input.reviewRecords.map((record) => validateEvidenceReviewRecord(record));
-    conflictRecords = (input.conflictRecords ?? []).map((record) => validateLedgerConflictRecord(record));
-    session = normalizedLabel(
-      input.expectedSessionOrConcern,
-      "expectedSessionOrConcern",
-      EVIDENCE_LEDGER_LIMITS.sessionOrConcernCharacters
-    );
-    now = canonicalTimestamp(input.now, "now");
-    maxEvidenceAgeMs = validateFreshnessLimit(input.maxEvidenceAgeMs, "maxEvidenceAgeMs");
-    maxReviewAgeMs = validateFreshnessLimit(input.maxReviewAgeMs, "maxReviewAgeMs");
-    originRules = {
-      "player-declaration": normalizedOriginRule(
-        input.originPolicy["player-declaration"],
-        "originPolicy.player-declaration"
-      ),
-      "dm-selection-live-handoff": normalizedOriginRule(
-        input.originPolicy["dm-selection-live-handoff"],
-        "originPolicy.dm-selection-live-handoff"
-      )
-    };
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return blocked("malformed", `Selection evidence is malformed: ${detail}`);
-  }
-  const selections = evidenceRecords.filter(
-    (record) => record.evidenceType === "selection" && record.sessionOrConcern === session
-  );
-  if (selections.length === 0) {
-    return blocked("missing", `No selection evidence exists for ${session}; capture and review an explicit selection.`);
-  }
-  const repeatedEvidenceId = duplicateId(selections);
-  if (repeatedEvidenceId !== null) {
-    return blocked(
-      "duplicate",
-      `Selection evidence ${repeatedEvidenceId} appears more than once; remove or reconcile the duplicated ledger line.`,
-      selections
-    );
-  }
-  const modes = new Set(selections.map(({ authorityMode }) => authorityMode));
-  if (modes.size > 1) {
-    return blocked(
-      "mixed-mode",
-      `Selection evidence for ${session} mixes player-declaration and dm-selection-live-handoff authority; reconcile to one mode.`,
-      selections
-    );
-  }
-  for (const selection2 of selections) {
-    if (!isSelectionMode(selection2.authorityMode)) {
-      return blocked("malformed", `Selection ${selection2.id} has an unsupported authority mode.`, selections);
-    }
-    if (!sourceMatchesRule(selection2.source, selection2.actor, originRules[selection2.authorityMode])) {
-      return blocked(
-        "spoofed-origin",
-        `Selection ${selection2.id} does not match the allowlisted origin and actor for ${selection2.authorityMode}.`,
-        selections
-      );
-    }
-  }
-  const selectionClaimHashes = new Set(selections.map((selection2) => sha256Hex(externalClaimIdentity(selection2))));
-  const relevantConflicts = conflictRecords.filter((conflict) => selectionClaimHashes.has(conflict.externalIdentityHash));
-  if (relevantConflicts.length > 0) {
-    return blocked(
-      "conflict",
-      `Selection evidence for ${session} has an unresolved external-identity conflict; review the conflict record.`,
-      selections
-    );
-  }
-  if (selections.length > 1) {
-    return blocked(
-      "contradictory",
-      `More than one distinct ${[...modes][0] ?? "selection"} claim exists for ${session}; reconcile the contradictory evidence.`,
-      selections
-    );
-  }
-  const selection = selections[0];
-  if (selection === void 0) return blocked("missing", `No selection evidence exists for ${session}.`);
-  if (!timestampIsFresh(selection.captureTimestamp, now, maxEvidenceAgeMs)) {
-    return blocked(
-      "stale",
-      `Selection ${selection.id} is outside the configured evidence freshness window; capture or reconfirm it.`,
-      selections
-    );
-  }
-  const selectionReviews = reviewRecords.filter(({ evidenceId }) => evidenceId === selection.id);
-  const repeatedReviewId = duplicateId(selectionReviews);
-  if (repeatedReviewId !== null) {
-    return blocked(
-      "duplicate",
-      `Selection review ${repeatedReviewId} appears more than once; reconcile the duplicated ledger line.`,
-      selections,
-      selectionReviews
-    );
-  }
-  for (let index = 0; index < reviewRecords.length; index += 1) {
-    const review2 = reviewRecords[index];
-    if (review2 === void 0) continue;
-    const precedingHash = reviewSetHash(reviewRecords.slice(0, index));
-    if (review2.priorReviewSetHash !== precedingHash) {
-      return blocked(
-        "changed-after-review",
-        `Review ${review2.id} was committed against a different prior review set; reopen the review queue.`,
-        selections,
-        reviewRecords
-      );
-    }
-  }
-  if (selectionReviews.length === 0) {
-    return blocked(
-      "missing",
-      `Selection ${selection.id} is pending review; approve exactly one fresh selection before preparing a RUN.`,
-      selections
-    );
-  }
-  if (selectionReviews.length > 1) {
-    return blocked(
-      "changed-after-review",
-      `Selection ${selection.id} has multiple immutable review decisions; append an explicit reconciliation before use.`,
-      selections,
-      selectionReviews
-    );
-  }
-  const review = selectionReviews[0];
-  if (review === void 0 || review.reviewStatus !== "approved" || review.acceptedSelection === null) {
-    return blocked(
-      "missing",
-      `Selection ${selection.id} does not have one approved review; reopen the review queue.`,
-      selections,
-      selectionReviews
-    );
-  }
-  if (!timestampIsFresh(review.reviewedAt, now, maxReviewAgeMs)) {
-    return blocked(
-      "stale",
-      `Selection review ${review.id} is outside the configured review freshness window; re-review it.`,
-      selections,
-      selectionReviews
-    );
-  }
-  if (review.evidenceFingerprint !== selection.fingerprint || review.sourceSnapshotHashAtReview !== selection.sourceSnapshotHash || stableCanonicalJson(review.acceptedSelection) !== stableCanonicalJson(acceptedSelectionFromEvidenceUnchecked(selection))) {
-    return blocked(
-      "changed-after-review",
-      `Selection ${selection.id} no longer matches its accepted review snapshot; reopen the review.`,
-      selections,
-      selectionReviews
-    );
-  }
-  let sourceHash;
-  try {
-    sourceHash = currentSourceHash(input.currentSourceSnapshotHashes, selection.source);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return blocked("malformed", `Current source hash is malformed: ${detail}`, selections, selectionReviews);
-  }
-  if (sourceHash.status === "missing") {
-    return blocked(
-      "stale",
-      `Current bytes for ${evidenceSourceIdentity(selection.source)} were not supplied; freshness cannot be proven.`,
-      selections,
-      selectionReviews
-    );
-  }
-  if (sourceHash.hash !== selection.sourceSnapshotHash || sourceHash.hash !== review.sourceSnapshotHashAtReview) {
-    return blocked(
-      "changed-source",
-      `Source bytes for selection ${selection.id} changed after capture or review; recapture and re-review.`,
-      selections,
-      selectionReviews
-    );
-  }
-  return { ok: true, evidence: selection, review, acceptedSelection: review.acceptedSelection };
-}
-
 // src/session-lifecycle.ts
-var import_node_crypto3 = require("node:crypto");
+var import_node_crypto4 = require("node:crypto");
 var SESSION_PHASES = [
   "idle",
   "selected",
@@ -4333,7 +4405,7 @@ var LifecycleCoreError = class extends Error {
   }
 };
 function sha256(value) {
-  return (0, import_node_crypto3.createHash)("sha256").update(value, "utf8").digest("hex");
+  return (0, import_node_crypto4.createHash)("sha256").update(value, "utf8").digest("hex");
 }
 function isPlainRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -5161,7 +5233,7 @@ function buildLedgerMutationProposal(input) {
 }
 function buildCaptureEvidenceMutation(input) {
   const record = validateEvidenceRecord(input.record);
-  return buildLedgerMutationProposal({
+  const plan = buildLedgerMutationProposal({
     candidate: record,
     targetPath: VAULT_PATHS.evidenceLedger,
     expectedKind: "evidence",
@@ -5173,6 +5245,25 @@ function buildCaptureEvidenceMutation(input) {
     title: "Capture evidence",
     summary: `Append evidence ${record.id} without mutating canon.`
   });
+  if (plan.status !== "duplicate" || record.occurrenceId === void 0) return plan;
+  if (plan.existing.recordKind !== "evidence" || plan.existing.fingerprint !== record.fingerprint) {
+    throw new Error("Capture occurrence already exists with different content or a conflict. Its draft remains blocked.");
+  }
+  const receipts = parseReceiptLedger(input.currentReceiptJsonl);
+  if (receipts.some((receipt2) => receipt2.operation === "evidence.capture" && receipt2.mutationId === record.id)) return plan;
+  const evidenceHash = sha256Hex(currentJsonl(input.currentEvidenceJsonl));
+  const receipt = createMutationReceiptRecord({ operation: "evidence.capture", mutationId: record.id, subjectIds: [record.id], actor: input.receiptActor ?? record.actor, timestamp: input.timestamp, resultHash: evidenceHash });
+  const proposal = {
+    id: `vc4-repair-${sha256Hex(`${record.id}:${evidenceHash}:${receipt.id}`).slice(0, 24)}`,
+    title: "Complete interrupted evidence receipt",
+    summary: `Evidence ${record.id} already exists with the exact submitted fingerprint. Append only its missing receipt.`,
+    phase: "propose",
+    canonImpact: "candidate-only",
+    evidenceSources: [{ path: VAULT_PATHS.evidenceLedger, contentHash: evidenceHash }],
+    operations: [operationFor(VAULT_PATHS.receiptLedger, input.currentReceiptJsonl, serializeLedgerRecord(receipt))]
+  };
+  validateProposal(proposal);
+  return { status: "append", proposal, candidate: record, recordToAppend: record, receipt };
 }
 function evidenceFromCurrentLedger(currentEvidenceJsonl, evidenceId) {
   const matches = parseCandidateLedger(currentEvidenceJsonl, "evidence").filter(
@@ -6134,6 +6225,62 @@ validateTableActionDefinitions();
 
 // src/workflow-ui.ts
 var import_obsidian2 = require("obsidian");
+var PlayerPreviewModal = class extends import_obsidian2.Modal {
+  constructor(app, publicTitle, recipientContext, text, recheckText) {
+    super(app);
+    this.publicTitle = publicTitle;
+    this.recipientContext = recipientContext;
+    this.text = text;
+    this.recheckText = recheckText;
+    registerModalFocusTrap(this);
+    this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  opener;
+  closed = false;
+  onOpen() {
+    this.modalEl.addClass("vc-control-workflow-modal", "vc-control-player-preview");
+    this.titleEl.id = `vcg-player-preview-${crypto.randomUUID()}`;
+    this.titleEl.setText(this.publicTitle);
+    this.modalEl.setAttr("aria-labelledby", this.titleEl.id);
+    this.contentEl.createEl("p", { cls: "vc-control-workflow-intro", text: this.recipientContext });
+    this.contentEl.createEl("p", { text: "Only this preview is prepared for the whole party. Other Obsidian panes may contain DM material." });
+    const body = this.contentEl.createEl("pre", {
+      cls: "vc-control-player-text",
+      text: this.text,
+      attr: { tabindex: "0", "aria-label": "Reviewed player text" }
+    });
+    const status = this.contentEl.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
+    const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
+    const close = actions.createEl("button", { text: "Close preview" });
+    close.type = "button";
+    close.addEventListener("click", () => this.close());
+    const copy = actions.createEl("button", { text: "Recheck and copy player text" });
+    copy.type = "button";
+    copy.addEventListener("click", async () => {
+      if (copy.disabled) return;
+      copy.disabled = true;
+      status.setText("Checking current release status\u2026");
+      try {
+        const text = await this.recheckText();
+        if (this.closed) return;
+        await navigator.clipboard.writeText(text);
+        status.setText("Reviewed player text copied. Nothing was sent.");
+      } catch {
+        if (!this.closed) status.setText("Copy blocked. Close this preview and check the operator workflow before generating a fresh preview.");
+      } finally {
+        if (!this.closed) copy.disabled = false;
+      }
+    });
+    window.setTimeout(() => {
+      if (!this.closed) body.focus();
+    }, 0);
+  }
+  onClose() {
+    this.closed = true;
+    this.contentEl.empty();
+    restoreDurableFocus(this.opener, this.opener?.dataset.vcFocus ?? null, this.modalEl);
+  }
+};
 function restoreDurableFocus(opener, focusKey, closingModal) {
   window.setTimeout(() => {
     const active = document.activeElement;
@@ -6147,7 +6294,7 @@ function restoreDurableFocus(opener, focusKey, closingModal) {
   }, 0);
 }
 var WorkflowFormModal = class extends import_obsidian2.Modal {
-  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0, focusOpener) {
+  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0, focusOpener, draft) {
     super(app);
     this.heading = heading;
     this.description = description;
@@ -6155,9 +6302,11 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.submitLabel = submitLabel;
     this.onSubmit = onSubmit;
     this.onDismiss = onDismiss;
+    this.draft = draft;
     registerModalFocusTrap(this);
     this.opener = focusOpener === void 0 ? document.activeElement instanceof HTMLElement ? document.activeElement : null : focusOpener;
     this.openerFocusKey = this.opener?.dataset.vcFocus ?? null;
+    this.recoveryPending = draft?.recovery !== void 0;
     for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
   }
   opener;
@@ -6168,7 +6317,12 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
   errorEl = null;
   errorId = "";
   submitButton = null;
+  recoveryPending;
+  draftStatus = null;
+  discardButton = null;
   onOpen() {
+    this.contentEl.empty();
+    this.controls.clear();
     this.modalEl.addClass("vc-control-workflow-modal");
     const titleId = `vcg-workflow-title-${crypto.randomUUID()}`;
     const descriptionId = `vcg-workflow-description-${crypto.randomUUID()}`;
@@ -6183,6 +6337,37 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
       cls: "vc-control-workflow-error",
       attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
     });
+    if (this.draft) {
+      this.contentEl.createEl("p", { text: this.draft.description() });
+      this.draftStatus = this.contentEl.createEl("p", { attr: { role: "status", "aria-live": "polite" } });
+      if (this.recoveryPending && this.draft.recovery) {
+        this.contentEl.createEl("pre", { text: JSON.stringify(this.draft.recovery.values, null, 2) });
+        if (this.draft.recovery.blockedReason) this.showError(this.draft.recovery.blockedReason);
+        const recover = this.contentEl.createEl("button", { text: "Recover unfinished capture" });
+        recover.type = "button";
+        recover.disabled = this.draft.recovery.blockedReason !== null;
+        recover.addEventListener("click", () => {
+          this.values = { ...this.draft.recovery.values };
+          this.recoveryPending = false;
+          this.onOpen();
+        });
+      }
+      const discard = this.contentEl.createEl("button", { text: "Discard draft and start a new capture" });
+      this.discardButton = discard;
+      discard.type = "button";
+      discard.addEventListener("click", async () => {
+        discard.disabled = true;
+        try {
+          await this.draft.onDiscard();
+          this.recoveryPending = false;
+          this.values = Object.fromEntries(this.fields.map((field) => [field.id, field.value ?? (field.type === "toggle" ? false : "")]));
+          this.onOpen();
+        } catch (error) {
+          this.showError(error instanceof Error ? error.message : String(error));
+          discard.disabled = false;
+        }
+      });
+    }
     for (const field of this.fields) {
       const setting = new import_obsidian2.Setting(this.contentEl).setName(`${field.label}${field.required ? " *" : ""}`);
       if (field.description) setting.setDesc(field.description);
@@ -6237,13 +6422,14 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
       }
     }
     const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
-    const cancel = actions.createEl("button", { text: "Cancel" });
+    const cancel = actions.createEl("button", { text: this.draft ? "Close and keep draft" : "Cancel" });
     cancel.type = "button";
     cancel.addEventListener("click", () => this.close());
     this.submitButton = actions.createEl("button", { cls: "mod-cta", text: this.submitLabel });
     this.submitButton.type = "button";
     this.submitButton.addEventListener("click", () => void this.submit());
-    window.setTimeout(() => this.modalEl.querySelector("input, textarea, select")?.focus(), 0);
+    this.refreshDraftState();
+    window.setTimeout(() => this.modalEl.querySelector(this.recoveryPending ? "button:not([disabled])" : "input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])")?.focus(), 0);
   }
   onClose() {
     const opener = this.opener;
@@ -6257,7 +6443,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     restoreDurableFocus(opener, focusKey, this.modalEl);
   }
   async submit() {
-    if (this.submitting) return;
+    if (this.submitting || this.recoveryPending) return;
     const missing = this.fields.filter((field) => this.isMissing(field));
     if (missing.length > 0) {
       const message = `Required: ${missing.map((field) => field.label).join(", ")}.`;
@@ -6269,6 +6455,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     }
     this.submitting = true;
     if (this.submitButton) this.submitButton.disabled = true;
+    this.refreshDraftState();
     try {
       await this.onSubmit({ ...this.values });
       this.close();
@@ -6283,6 +6470,7 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     } finally {
       this.submitting = false;
       if (this.submitButton) this.submitButton.disabled = false;
+      this.refreshDraftState();
     }
   }
   showError(message) {
@@ -6291,8 +6479,33 @@ var WorkflowFormModal = class extends import_obsidian2.Modal {
     this.errorEl.setText(message);
   }
   updateValue(field, value) {
+    if (this.recoveryPending || this.draft?.frozen()) return;
     this.values[field.id] = value;
     if (!this.isMissing(field)) this.clearInvalid(field.id);
+    if (this.draft) {
+      this.draftStatus?.setText("Saving local unfinished capture\u2026");
+      void this.draft.onChange({ ...this.values }).then(() => {
+        this.draftStatus?.setText("Unfinished capture saved locally. Close keeps it; reopening requires explicit recovery.");
+      }).catch((error) => {
+        const message = `Draft was not saved: ${error instanceof Error ? error.message : String(error)}`;
+        this.showError(message);
+        new import_obsidian2.Notice(message, 1e4);
+      });
+    }
+  }
+  refreshDraftState() {
+    if (!this.draft) return;
+    const frozen = this.draft.frozen();
+    if (this.discardButton) this.discardButton.disabled = this.submitting;
+    for (const control of this.controls.values()) {
+      if (this.recoveryPending || frozen || this.submitting) control.setAttr("disabled", "");
+      else control.removeAttribute("disabled");
+    }
+    if (this.submitButton) {
+      this.submitButton.disabled = this.recoveryPending || this.submitting;
+      this.submitButton.setText(frozen ? "Retry unchanged capture" : this.submitLabel);
+    }
+    if (frozen && !this.recoveryPending) this.draftStatus?.setText("This capture was attempted. Values are locked so Retry reuses the same event. Discard explicitly starts a different event.");
   }
   isMissing(field) {
     if (!field.required) return false;
@@ -6613,6 +6826,7 @@ var MAX_SELECTION_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
 var MAX_REVIEW_AGE_MS = 365 * 24 * 60 * 60 * 1e3;
 var DEFAULT_SETTINGS = {
   automationEnabled: false,
+  pythonExecutable: "",
   evidenceLedgerEnabled: true,
   sessionLifecycleEnabled: true,
   tableOperationsEnabled: true,
@@ -6636,10 +6850,24 @@ var DEFAULT_SETTINGS = {
   recentActions: [],
   recentRuns: [],
   recentTransactions: [],
+  captureDrafts: [],
   proposalReplayIds: []
 };
 function asRecord(value) {
   return value && typeof value === "object" ? value : {};
+}
+function isValidPythonExecutable(value) {
+  return value === "" || value.length <= 4096 && (0, import_node_path.isAbsolute)(value) && !/[\r\n\0]/u.test(value);
+}
+function selectedPythonExecutable(configured) {
+  const value = configured?.trim() ?? "";
+  if (value) {
+    if (!isValidPythonExecutable(value) || !(0, import_node_fs.existsSync)(value)) {
+      throw new Error("The configured Python executable is unavailable. Review the absolute path in Control Plane settings.");
+    }
+    return value;
+  }
+  return process.env.PYTHON_BIN || ((0, import_node_fs.existsSync)("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
 }
 function wikilinkTarget(value) {
   if (typeof value !== "string") return null;
@@ -7461,7 +7689,12 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
       results.empty();
       results.toggleClass("is-empty", filtered.items.length === 0);
       if (filtered.items.length === 0) {
-        results.createEl("li", { text: "No indexed entity matches the current fixed filters." });
+        const empty = results.createEl("li", { text: "No indexed entity matches the current fixed filters. This lookup does not establish an answer or a new campaign fact." });
+        const routes = empty.createDiv({ cls: "vc-control-router-actions" });
+        const gaps = routes.createEl("button", { text: "Open recorded campaign gaps", type: "button" });
+        gaps.addEventListener("click", () => void this.plugin.openLookupGaps());
+        const broader = routes.createEl("button", { text: "Open scoped Quick Search", type: "button" });
+        broader.addEventListener("click", () => void this.plugin.executeAction("open-quick-search", "view"));
       } else {
         for (const entry of filtered.items) this.renderEntityResult(results, entry);
       }
@@ -7507,7 +7740,8 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     badges.createSpan({ cls: "vc-control-entity-badge", text: entry.type.toUpperCase() });
     if (entry.status) badges.createSpan({ cls: "vc-control-entity-badge", text: entry.status });
     if (entry.audience) badges.createSpan({ cls: "vc-control-entity-badge", text: `AUDIENCE ${entry.audience}` });
-    if (entry.canonStatus) badges.createSpan({ cls: "vc-control-entity-badge", text: `CANON ${entry.canonStatus}` });
+    badges.createSpan({ cls: "vc-control-entity-badge", text: `CANON ${entry.canonStatus ?? "unclassified"}` });
+    badges.createSpan({ cls: "vc-control-entity-badge", text: `RETRIEVAL ${entry.retrievalScope ?? "unclassified"}` });
     button.addEventListener("click", () => void this.plugin.openEntityPath(entry.path));
   }
   renderCapabilityInventory(container) {
@@ -7545,7 +7779,8 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     });
     const heading = section.createDiv({ cls: "vc-control-section-heading" });
     heading.createEl("h2", { text: "Recent automation" });
-    heading.createSpan({ text: "Local; vault path redacted" });
+    heading.createSpan({ text: "Local; output paths redacted" });
+    section.createEl("p", { cls: "vc-control-execution-target", text: `Target: ${this.plugin.executionTarget()}` });
     if (this.plugin.settings.recentRuns.length === 0) {
       section.createEl("p", {
         cls: "vc-control-empty",
@@ -7751,6 +7986,27 @@ var ControlPlaneSettingTab = class extends import_obsidian3.PluginSettingTab {
         await this.plugin.refreshViews();
       })
     );
+    const pythonSetting = new import_obsidian3.Setting(containerEl).setName("Python executable").setDesc("Optional absolute path to this computer\u2019s isolated Python environment. Used by maintenance, player previews and closeout verification. Blank uses PYTHON_BIN, then the available platform default.");
+    const pythonErrorId = `vc-control-python-error-${crypto.randomUUID()}`;
+    const pythonError = pythonSetting.descEl.createDiv({
+      cls: "vc-control-setting-error",
+      attr: { id: pythonErrorId, role: "status", "aria-live": "polite" }
+    });
+    pythonSetting.addText((text) => {
+      text.inputEl.setAttr("aria-describedby", pythonErrorId);
+      const validate = (value) => {
+        const valid = isValidPythonExecutable(value.trim()) && (!value.trim() || (0, import_node_fs.existsSync)(value.trim()));
+        setFieldValidation(text.inputEl, pythonError, valid, "Enter an existing absolute executable path, or leave blank for the default.");
+        return valid;
+      };
+      text.setPlaceholder("/absolute/path/to/venv/bin/python3").setValue(this.plugin.settings.pythonExecutable).onChange(async (value) => {
+        if (validate(value)) {
+          this.plugin.settings.pythonExecutable = value.trim();
+          await this.plugin.saveSettings();
+        }
+      });
+      validate(this.plugin.settings.pythonExecutable);
+    });
     new import_obsidian3.Setting(containerEl).setName("Confirm process actions").setDesc("Require an in-app confirmation before starting or stopping the local map server.").addToggle(
       (toggle) => toggle.setValue(this.plugin.settings.confirmScriptActions).onChange(async (value) => {
         this.plugin.settings.confirmScriptActions = value;
@@ -7834,6 +8090,8 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   refreshTimer = null;
   statusButton = null;
   unloading = false;
+  settingsSaveQueue = Promise.resolve();
+  openCaptureKinds = /* @__PURE__ */ new Set();
   async onload() {
     this.unloading = false;
     this.webViewerController = new CoreWebViewerController({
@@ -7966,6 +8224,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
     this.settings = {
       automationEnabled: typeof saved.automationEnabled === "boolean" ? saved.automationEnabled : DEFAULT_SETTINGS.automationEnabled,
+      pythonExecutable: typeof saved.pythonExecutable === "string" ? saved.pythonExecutable : DEFAULT_SETTINGS.pythonExecutable,
       evidenceLedgerEnabled: typeof saved.evidenceLedgerEnabled === "boolean" ? saved.evidenceLedgerEnabled : DEFAULT_SETTINGS.evidenceLedgerEnabled,
       sessionLifecycleEnabled: typeof saved.sessionLifecycleEnabled === "boolean" ? saved.sessionLifecycleEnabled : DEFAULT_SETTINGS.sessionLifecycleEnabled,
       tableOperationsEnabled: typeof saved.tableOperationsEnabled === "boolean" ? saved.tableOperationsEnabled : DEFAULT_SETTINGS.tableOperationsEnabled,
@@ -7992,6 +8251,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         output: this.redactLocalOutput(run.output).slice(-outputLimit)
       })),
       recentTransactions: recentTransactions.slice(0, 12),
+      captureDrafts: saved.captureDrafts ?? [],
       proposalReplayIds: Array.isArray(saved.proposalReplayIds) ? saved.proposalReplayIds.filter(
         (value) => typeof value === "string" && (/^vcg-[a-z-]+-\d+-[a-f0-9]{8}$/.test(value) || /^vc4-[a-z-]+-[a-f0-9]{24}$/.test(value))
       ).slice(0, 256) : []
@@ -7999,7 +8259,14 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     if (!isSafeMapUrl(this.settings.mapUrl)) this.settings.mapUrl = DEFAULT_SETTINGS.mapUrl;
   }
   async saveSettings() {
-    await this.saveData(this.settings);
+    const snapshot = structuredClone(this.settings);
+    const saved = this.settingsSaveQueue.then(() => this.saveData(snapshot));
+    this.settingsSaveQueue = saved.catch(() => void 0);
+    await saved;
+  }
+  executionTarget() {
+    const adapter = this.app.vault.adapter;
+    return adapter instanceof import_obsidian3.FileSystemAdapter ? `${(0, import_node_os.hostname)()} \xB7 ${adapter.getBasePath()}` : "No verified local filesystem target";
   }
   async activateView(section) {
     let leaf;
@@ -8113,6 +8380,15 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
     try {
       await this.openFile(this.fileAt(path));
+    } catch (error) {
+      new import_obsidian3.Notice(error instanceof Error ? error.message : String(error), 7e3);
+    }
+  }
+  async openLookupGaps() {
+    try {
+      const file = this.fileAt(VAULT_PATHS.campaignGaps);
+      if (!file) throw new Error("The recorded campaign gap register is unavailable. Use scoped Quick Search to inspect the existing sources.");
+      await this.app.workspace.openLinkText(`${file.path}#Exact gap register`, "", false);
     } catch (error) {
       new import_obsidian3.Notice(error instanceof Error ? error.message : String(error), 7e3);
     }
@@ -8356,7 +8632,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       let modal;
       modal = new ConfirmActionModal(
         this.app,
-        action.confirm,
+        `${action.confirm} Target: ${this.executionTarget()}`,
         () => {
           if (this.unloading) return;
           const currentSourceBlock = this.sourceBlockReason(action, source);
@@ -8763,18 +9039,21 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     );
   }
   openQuickCapture() {
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "quick",
+      null,
       "Quick capture",
       "Capture goes to the operations inbox as a timestamped candidate, never directly to canon.",
       [{ id: "text", label: "Capture", type: "textarea", required: true, placeholder: "Observation, question, correction, or idea" }],
       "Review proposal",
-      (values) => {
-        this.reviewProposal(
+      async (values, draft) => {
+        return this.reviewCaptureProposal(
           buildQuickCaptureProposal({
             text: stringValue(values, "text"),
-            timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-            proposalId: this.proposalId("capture")
-          })
+            timestamp: draft.submittedAt,
+            proposalId: captureProposalId(draft)
+          }),
+          draft
         );
       }
     );
@@ -8787,7 +9066,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   openEvidenceCapture(config) {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      config.evidenceType,
+      active,
       config.title,
       config.description,
       [
@@ -8809,11 +9090,11 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         }
       ],
       "Capture evidence",
-      async (values) => {
+      async (values, draft) => {
         const payload = `${config.payloadPrefix ?? ""}${stringValue(values, "payload")}`;
         const audience = stringValue(values, "audience");
         if (!isAudience(audience)) throw new Error("Evidence audience must be dm, players, or both.");
-        const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+        const timestamp = draft.submittedAt;
         const record = createEvidenceRecord({
           evidenceType: config.evidenceType,
           authorityMode: config.authorityMode,
@@ -8823,8 +9104,10 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           source: { runtimeOrigin: config.runtimeOrigin },
           sourceSnapshotHash: sha256Hex(payload),
           payloadVerbatim: payload,
-          captureTimestamp: timestamp
+          captureTimestamp: timestamp,
+          occurrenceId: draft.occurrenceId
         });
+        await this.pinCaptureEvidence(draft, record);
         const [evidenceJsonl, receiptJsonl] = await Promise.all([
           this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
           this.readOptionalLedger(VAULT_PATHS.receiptLedger)
@@ -8836,13 +9119,15 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           receiptActor: stringValue(values, "actor"),
           timestamp
         });
-        await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`);
+        await this.executeLedgerMutationPlan(plan, `${config.title} ${record.id}`, () => this.assertCaptureScope(draft));
       }
     );
   }
   openSelectionEvidenceCapture() {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "selection",
+      active,
       "Capture selection evidence",
       "Choose exactly one authority mode. Player declarations are recorded verbatim; DM live-handoff mode reads the exact Current State selection and never fabricates player intent.",
       [
@@ -8875,13 +9160,13 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         }
       ],
       "Capture selection evidence",
-      async (values) => {
+      async (values, draft) => {
         const mode = stringValue(values, "mode");
         if (mode !== "player-declaration" && mode !== "dm-selection-live-handoff") {
           throw new Error("Selection authority must be player-declaration or dm-selection-live-handoff.");
         }
         const actor = stringValue(values, "actor");
-        const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+        const timestamp = draft.submittedAt;
         let record;
         let sourceEvidencePath = null;
         if (mode === "player-declaration") {
@@ -8907,7 +9192,8 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           const metadata = asRecord(this.app.metadataCache.getFileCache(currentState)?.frontmatter);
           const deployment = frontmatterField(contents, "deployment_mode") ?? (typeof metadata.deployment_mode === "string" ? metadata.deployment_mode.trim() : "");
           const selectedLead = frontmatterField(contents, "selected_lead") ?? (typeof metadata.selected_lead === "string" ? metadata.selected_lead.trim() : "");
-          const nextSession = parseExplicitNextSession(frontmatterField(contents, "next_session") ?? metadata.next_session);
+          const rawNextSession = frontmatterField(contents, "next_session");
+          const nextSession = parseExplicitNextSession(rawNextSession === null ? metadata.next_session : /^[1-9]\d*$/.test(rawNextSession) ? Number(rawNextSession) : null);
           if (deployment !== "dm-selected-from-live-handoff") {
             throw new Error("Current State deployment_mode is not the exact dm-selected-from-live-handoff authority.");
           }
@@ -8928,6 +9214,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
             captureTimestamp: timestamp
           });
         }
+        await this.pinCaptureEvidence(draft, record);
         const [evidenceJsonl, receiptJsonl] = await Promise.all([
           this.readOptionalLedger(VAULT_PATHS.evidenceLedger),
           this.readOptionalLedger(VAULT_PATHS.receiptLedger)
@@ -8949,7 +9236,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           evidenceSources: [{ path: sourceEvidencePath, contentHash: record.sourceSnapshotHash }]
         } : plan.proposal;
         validateProposal(proposal);
-        await this.executeCandidateProposal(proposal);
+        await this.executeCandidateProposal(proposal, () => this.assertCaptureScope(draft));
       }
     );
   }
@@ -9199,7 +9486,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   openDeclarationCapture() {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "declaration",
+      active,
       "Record player declaration",
       "Record exact player wording. Corrections append new evidence and do not replace the original.",
       [
@@ -9221,17 +9510,18 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         }
       ],
       "Review evidence append",
-      (values) => {
-        this.reviewProposal(
+      async (values, draft) => {
+        return this.reviewCaptureProposal(
           buildDeclarationProposal({
             roomPath: active.roomPath,
             displayName: active.displayName,
             wording: stringValue(values, "wording"),
             speaker: stringValue(values, "speaker"),
             disposition: stringValue(values, "disposition"),
-            timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-            proposalId: this.proposalId("declaration")
-          })
+            timestamp: draft.submittedAt,
+            proposalId: captureProposalId(draft)
+          }),
+          draft
         );
       }
     );
@@ -9314,7 +9604,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   openEventCapture() {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "event",
+      active,
       "Capture live event",
       "Events enter the append-only table log as sourced candidates. They do not update canonical owners.",
       [
@@ -9339,12 +9631,12 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         }
       ],
       "Review event append",
-      (values) => {
+      async (values, draft) => {
         const status = stringValue(values, "status");
         const audience = stringValue(values, "audience");
         if (!isEventStatus(status)) throw new Error("Invalid event status.");
         if (!isAudience(audience)) throw new Error("Invalid event audience.");
-        this.reviewProposal(
+        return this.reviewCaptureProposal(
           buildEventProposal({
             roomPath: active.roomPath,
             displayName: active.displayName,
@@ -9353,9 +9645,10 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
             evidence: stringValue(values, "evidence"),
             status,
             audience,
-            timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-            proposalId: this.proposalId("event")
-          })
+            timestamp: draft.submittedAt,
+            proposalId: captureProposalId(draft)
+          }),
+          draft
         );
       }
     );
@@ -9838,7 +10131,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     const root = adapter.getBasePath();
     const script = `${root}/9-System/Apps/veiled-chicago-control-plane/scripts/verify-session-closeout.py`;
     if (!(0, import_node_fs.existsSync)(script)) throw new Error("The maintained closeout verification bridge is missing from the vault mirror.");
-    const python = process.env.PYTHON_BIN || ((0, import_node_fs.existsSync)("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
+    const python = selectedPythonExecutable(this.settings.pythonExecutable);
     const output = await new Promise((resolve, reject) => {
       const child = (0, import_node_child_process.execFile)(
         python,
@@ -10023,7 +10316,9 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   openTableStateCapture(defaultKind) {
     const active = this.requireActiveSession();
-    this.openWorkflowModal(
+    this.openCaptureWorkflow(
+      "table-state",
+      active,
       "Record condition, damage, or custody",
       "Capture one explicit subject-state observation. The record remains evidence and emits one receipt; it does not rewrite an entity owner.",
       [
@@ -10033,15 +10328,16 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         { id: "value", label: "Verbatim state", type: "textarea", required: true }
       ],
       "Capture state evidence",
-      async (values) => {
+      async (values, draft) => {
         const kind = stringValue(values, "kind");
         if (kind !== "condition" && kind !== "damage" && kind !== "custody") throw new Error("State kind is invalid.");
         const subject = stringValue(values, "subject");
         const payload = `${kind}; subject=${subject}; ${stringValue(values, "value")}`;
-        const timestamp = (/* @__PURE__ */ new Date()).toISOString();
-        const record = createEvidenceRecord({ evidenceType: "table-fact", authorityMode: "played-observation", audience: "dm", actor: stringValue(values, "actor"), sessionOrConcern: active.displayName, source: { runtimeOrigin: "control-plane:table-state" }, sourceSnapshotHash: sha256Hex(payload), payloadVerbatim: payload, captureTimestamp: timestamp });
+        const timestamp = draft.submittedAt;
+        const record = createEvidenceRecord({ evidenceType: "table-fact", authorityMode: "played-observation", audience: "dm", actor: stringValue(values, "actor"), sessionOrConcern: active.displayName, source: { runtimeOrigin: "control-plane:table-state" }, sourceSnapshotHash: sha256Hex(payload), payloadVerbatim: payload, captureTimestamp: timestamp, occurrenceId: draft.occurrenceId });
+        await this.pinCaptureEvidence(draft, record);
         const plan = buildCaptureEvidenceMutation({ record, currentEvidenceJsonl: await this.readOptionalLedger(VAULT_PATHS.evidenceLedger), currentReceiptJsonl: await this.readOptionalLedger(VAULT_PATHS.receiptLedger), receiptActor: stringValue(values, "actor"), timestamp });
-        await this.executeLedgerMutationPlan(plan, `Record ${kind} ${record.id}`);
+        await this.executeLedgerMutationPlan(plan, `Record ${kind} ${record.id}`, () => this.assertCaptureScope(draft));
       }
     );
   }
@@ -10100,23 +10396,37 @@ ${file.stat.mtime}`);
           resultHash: receipt.rendered_sha256,
           actor: "DM"
         });
-        if (mode === "reveal") {
-          await this.openFile(source);
-          new import_obsidian3.Notice(`Player-safe preview verified; reviewed handout opened: ${source.path}.`, 8e3);
-        } else {
-          new import_obsidian3.Notice(`Player-safe preview generated and receipt verified for ${source.path}.`, 8e3);
-        }
+        await this.openPlayerPreview(source, receipt);
       }
     );
+  }
+  async readPlayerPreview(receipt) {
+    const path = `${PLAYER_EXPORT_ROOT}/${receipt.deterministic_filename}`;
+    const rendered = await this.app.vault.adapter.read(path);
+    if (contentHash(rendered) !== receipt.rendered_sha256) throw new Error("The verified player preview changed. Generate a fresh preview.");
+    const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/u.exec(rendered);
+    if (!header) throw new Error("The player preview has no public metadata header.");
+    return rendered.slice(header[0].length).trim();
+  }
+  async openPlayerPreview(source, receipt) {
+    const text = await this.readPlayerPreview(receipt);
+    new PlayerPreviewModal(this.app, receipt.public_title, receipt.recipient_context, text, async () => {
+      try {
+        const fresh = await this.runPlayerExport(source);
+        if (fresh.rendered_sha256 !== receipt.rendered_sha256) throw new Error("Preview changed");
+        return await this.readPlayerPreview(fresh);
+      } catch {
+        throw new Error("Release recheck failed or this preview changed. Close it and generate a fresh preview from the operator workflow.");
+      }
+    }).open();
   }
   async runPlayerExport(source) {
     if (!(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Player export requires a local filesystem adapter.");
     const adapter = this.app.vault.adapter;
     const root = adapter.getBasePath();
     const sourceHash = contentHash(await this.app.vault.read(source));
-    const safeStem = source.basename.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-    if (!safeStem) throw new Error("The selected handout has no safe deterministic filename stem.");
-    const outputPath = `${PLAYER_EXPORT_ROOT}/${safeStem}-player-preview.md`;
+    const filename = `handout-${sourceHash.slice(0, 12)}-player-preview.md`;
+    const outputPath = `${PLAYER_EXPORT_ROOT}/${filename}`;
     const receiptPath = `${outputPath}.receipt.json`;
     const validateReceipt = async () => {
       if (!await adapter.exists(receiptPath)) return null;
@@ -10127,7 +10437,7 @@ ${file.stat.mtime}`);
         throw new Error(`Player export receipt is malformed: ${receiptPath}`);
       }
       const value = asRecord(parsed);
-      if (value.schema_version !== 1 || value.artifact_type !== "player-safe-preview" || value.preview_only !== true || value.source_path !== source.path || value.source_sha256 !== sourceHash || typeof value.rendered_sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.rendered_sha256) || typeof value.deterministic_filename !== "string" || value.audience !== "players" || value.canon_status !== "reviewed-source-preview") {
+      if (value.schema_version !== 1 || value.artifact_type !== "player-safe-preview" || value.preview_only !== true || value.source_path !== source.path || value.source_sha256 !== sourceHash || typeof value.rendered_sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(value.rendered_sha256) || value.deterministic_filename !== filename || value.audience !== "players" || value.canon_status !== "reviewed-source-preview" || typeof value.public_title !== "string" || !value.public_title.trim() || value.public_title.length > 200 || /[\u0000-\u001f\u007f]/u.test(value.public_title) || value.recipient_context !== "Whole party \xB7 local preview") {
         throw new Error(`Player export receipt failed its structural or source-hash contract: ${receiptPath}`);
       }
       if (!await adapter.exists(outputPath) || contentHash(await adapter.read(outputPath)) !== value.rendered_sha256) {
@@ -10140,7 +10450,7 @@ ${file.stat.mtime}`);
     };
     const scriptPath = `${root}/${PLAYER_EXPORT_SCRIPT}`;
     if (!(0, import_node_fs.existsSync)(scriptPath)) throw new Error(`Player export script is missing: ${PLAYER_EXPORT_SCRIPT}`);
-    const python = process.env.PYTHON_BIN || ((0, import_node_fs.existsSync)("/opt/homebrew/bin/python3") ? "/opt/homebrew/bin/python3" : "python3");
+    const python = selectedPythonExecutable(this.settings.pythonExecutable);
     await new Promise((resolve, reject) => {
       let child;
       child = (0, import_node_child_process.execFile)(
@@ -10185,20 +10495,21 @@ ${file.stat.mtime}`);
     await this.executeCandidateProposal(proposal);
     return receipt;
   }
-  async executeLedgerMutationPlan(plan, label) {
+  async executeLedgerMutationPlan(plan, label, beforeWrite) {
+    beforeWrite?.();
     if (plan.status === "duplicate") {
       new import_obsidian3.Notice(`${label}: duplicate or already-recorded conflict; no write was made.`, 7e3);
       this.announceToViews(`${label}: no-op; duplicate evidence was not written.`);
       return;
     }
     if (!plan.proposal) throw new Error(`${label} did not compile a reviewed append proposal.`);
-    await this.executeCandidateProposal(plan.proposal);
+    await this.executeCandidateProposal(plan.proposal, beforeWrite);
     if (plan.status === "conflict") {
       new import_obsidian3.Notice(`${label}: conflict recorded and downstream authority remains blocked.`, 1e4);
       this.announceToViews(`${label}: conflict recorded; no canon unlock occurred.`);
     }
   }
-  async executeCandidateProposal(proposal) {
+  async executeCandidateProposal(proposal, beforeWrite) {
     const capture = async (path) => {
       const target = this.app.vault.getAbstractFileByPath(path);
       if (target instanceof import_obsidian3.TFolder) return buildTargetBaseline(path, "folder", null, null, null);
@@ -10212,14 +10523,14 @@ ${file.stat.mtime}`);
     ]);
     const reviewed = { ...proposal, targetBaselines, evidenceBaselines };
     validateReviewedProposal(reviewed);
-    await this.executeReviewedProposal(reviewed);
+    await this.executeReviewedProposal(reviewed, beforeWrite);
   }
   requireActiveSession() {
     const active = this.activeSession();
     if (!active) throw new Error("Select an explicit active session room first.");
     return active;
   }
-  reviewProposal(proposal, beforeExecute) {
+  reviewProposal(proposal, beforeExecute, afterExecute) {
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
     modal = new ProposalReviewModal(
@@ -10228,6 +10539,7 @@ ${file.stat.mtime}`);
       async (reviewed) => {
         await beforeExecute?.();
         await this.executeReviewedProposal(reviewed);
+        await afterExecute?.();
       },
       () => this.pendingProposalModals.delete(modal),
       focusOpener
@@ -10235,13 +10547,97 @@ ${file.stat.mtime}`);
     this.pendingProposalModals.add(modal);
     modal.open();
   }
-  openWorkflowModal(heading, description, fields, submitLabel, onSubmit) {
+  captureScope(active) {
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Local capture recovery requires this vault's filesystem identity.");
+    return { vault: sha256Hex(adapter.getBasePath()), roomPath: active?.roomPath ?? null, displayName: active?.displayName ?? null };
+  }
+  assertCaptureScope(draft) {
+    const scope = this.captureScope(draft.kind === "quick" ? null : this.activeSession());
+    const blocked2 = captureDraftBlock(draft, scope);
+    if (blocked2) throw new Error(blocked2);
+  }
+  async completeCapture(draft) {
+    this.settings.captureDrafts = readCaptureDrafts(this.settings.captureDrafts).filter((entry) => entry.occurrenceId !== draft.occurrenceId);
+    await this.saveSettings();
+  }
+  async pinCaptureEvidence(draft, record) {
+    const drafts = readCaptureDrafts(this.settings.captureDrafts);
+    const saved = drafts.find((entry) => entry.occurrenceId === draft.occurrenceId);
+    if (!saved) throw new Error("The unfinished capture is no longer available. Reopen the capture form.");
+    if (saved.evidenceFingerprint !== void 0 && saved.evidenceFingerprint !== record.fingerprint) {
+      throw new Error("The capture source or definition changed after the first attempt. Retry cannot change that occurrence; explicitly discard it before starting a new capture.");
+    }
+    this.settings.captureDrafts = storeCaptureDraft(drafts, { ...saved, evidenceFingerprint: record.fingerprint });
+    await this.saveSettings();
+  }
+  async reviewCaptureProposal(proposal, draft) {
+    this.assertCaptureScope(draft);
+    const operation = proposal.operations[0];
+    if (proposal.operations.length !== 1 || operation?.kind !== "append") throw new Error("Capture recovery expects one append-only candidate.");
+    const target = this.fileAt(operation.path);
+    const contents = target ? await this.app.vault.read(target) : "";
+    if (contents.includes(proposal.id)) {
+      if (contents.split(operation.contents).length !== 2 || contents.split(proposal.id).length !== operation.contents.split(proposal.id).length) throw new Error("Capture identity exists with different or repeated content. Inspect the existing append before retrying.");
+      await this.recordTransaction(proposal, true);
+      await this.completeCapture(draft);
+      new import_obsidian3.Notice("This capture already exists with the exact submitted content; no duplicate append was made.");
+      return false;
+    }
+    this.reviewProposal(proposal, async () => this.assertCaptureScope(draft), () => this.completeCapture(draft));
+    return false;
+  }
+  openCaptureWorkflow(kind, active, heading, description, fields, submitLabel, onSubmit) {
+    if (this.openCaptureKinds.has(kind)) {
+      new import_obsidian3.Notice("This capture form is already open. Finish or close it before opening another.");
+      return;
+    }
+    const scope = this.captureScope(active);
+    const existing = readCaptureDrafts(this.settings.captureDrafts).find((entry) => entry.kind === kind);
+    const defaults = Object.fromEntries(fields.map((field) => [field.id, field.value ?? (field.type === "toggle" ? false : "")]));
+    let draft = existing ?? newCaptureDraft(kind, scope, defaults);
+    const hooks = {
+      description: () => `${heading} \xB7 ${draft.scope.displayName ?? "Operations inbox"} \xB7 ${draft.scope.roomPath ?? "No session"}. Local unfinished input only; recovery never submits it.`,
+      ...existing ? { recovery: { values: existing.values, blockedReason: captureDraftBlock(existing, scope) ?? captureDraftFieldsBlock(existing, fields) } } : {},
+      frozen: () => draft.submittedAt !== null,
+      onChange: async (values) => {
+        draft = updateCaptureDraft(draft, values);
+        this.settings.captureDrafts = storeCaptureDraft(readCaptureDrafts(this.settings.captureDrafts), draft);
+        await this.saveSettings();
+      },
+      onDiscard: async () => {
+        await this.completeCapture(draft);
+        draft = newCaptureDraft(kind, scope, defaults);
+      }
+    };
+    this.openCaptureKinds.add(kind);
+    this.openWorkflowModal(
+      heading,
+      description,
+      fields,
+      submitLabel,
+      async (values) => {
+        draft = readCaptureDrafts(this.settings.captureDrafts).find((entry) => entry.occurrenceId === draft.occurrenceId) ?? draft;
+        this.assertCaptureScope(draft);
+        const fieldsBlocked = captureDraftFieldsBlock(draft, fields);
+        if (fieldsBlocked) throw new Error(fieldsBlocked);
+        draft = updateCaptureDraft(draft, values, true);
+        this.settings.captureDrafts = storeCaptureDraft(readCaptureDrafts(this.settings.captureDrafts), draft);
+        await this.saveSettings();
+        this.assertCaptureScope(draft);
+        if (await onSubmit(values, draft) !== false) await this.completeCapture(draft);
+      },
+      hooks,
+      () => this.openCaptureKinds.delete(kind)
+    );
+  }
+  openWorkflowModal(heading, description, fields, submitLabel, onSubmit, draft, onDismiss) {
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
     modal = new WorkflowFormModal(
       this.app,
       heading,
-      description,
+      `${description} Target: ${this.executionTarget()}`,
       fields,
       submitLabel,
       async (values) => {
@@ -10253,8 +10649,12 @@ ${file.stat.mtime}`);
           this.modalChainOpener = priorOpener;
         }
       },
-      () => this.pendingWorkflowModals.delete(modal),
-      focusOpener
+      () => {
+        this.pendingWorkflowModals.delete(modal);
+        onDismiss?.();
+      },
+      focusOpener,
+      draft
     );
     this.pendingWorkflowModals.add(modal);
     modal.open();
@@ -10265,7 +10665,7 @@ ${file.stat.mtime}`);
   today() {
     return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   }
-  async executeReviewedProposal(proposal) {
+  async executeReviewedProposal(proposal, beforeWrite) {
     if (this.unloading) throw new Error("The plugin is unloading; transaction execution is blocked.");
     validateReviewedProposal(proposal);
     if (this.transactionInProgress) throw new Error("Another reviewed transaction is already in progress.");
@@ -10293,6 +10693,7 @@ ${file.stat.mtime}`);
       await this.assertEvidenceSourcesUnchanged(proposal);
       if (this.unloading) throw new Error("The plugin unloaded after transaction preflight.");
       for (const item of plan) {
+        beforeWrite?.();
         if (this.unloading) throw new Error("The plugin unloaded before all reviewed operations completed.");
         await this.ensureParentFolders(item.operation.path);
         if (this.unloading) throw new Error("The plugin unloaded before the next reviewed operation.");
@@ -10506,11 +10907,13 @@ ${file.stat.mtime}`);
     return new Promise((resolve, reject) => {
       let child;
       child = (0, import_node_child_process.execFile)(
-        "python3",
+        selectedPythonExecutable(this.settings.pythonExecutable),
         [
           scriptPath,
           "run",
           scriptId,
+          "--expect-vault",
+          root,
           "--json",
           "--timeout-seconds",
           String(Math.max(2, this.settings.scriptTimeoutSeconds - 3))

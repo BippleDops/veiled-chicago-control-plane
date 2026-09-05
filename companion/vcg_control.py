@@ -48,9 +48,10 @@ MAX_CAPTURE_BYTES = 2 * 1024 * 1024
 
 
 def _python_child_environment() -> dict[str, str]:
-    """Preserve the caller environment while preventing vault bytecode residue."""
+    """Keep child audits in this wrapper's vault and prevent bytecode residue."""
     environment = os.environ.copy()
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    environment["VEILED_CHICAGO_VAULT_ROOT"] = str(ROOT)
     return environment
 
 
@@ -516,8 +517,10 @@ def run_command(action_id: str, action: CommandAction, timeout_cap: int | None =
     started = time.monotonic()
     timeout_seconds = min(action.timeout_seconds, timeout_cap) if timeout_cap is not None else action.timeout_seconds
     try:
+        # Keep the validated parent interpreter for fixed Python audit actions.
+        argv = (sys.executable, *action.argv[1:]) if action.argv[0] == "python3" else action.argv
         process = subprocess.Popen(  # noqa: S603 - argv comes from COMMAND_ACTIONS only
-            action.argv,
+            argv,
             cwd=ROOT,
             env=_python_child_environment(),
             stdout=subprocess.PIPE,
@@ -569,8 +572,30 @@ def run_command(action_id: str, action: CommandAction, timeout_cap: int | None =
     return Result(action_id, ok, code, stdout, stderr, round((time.monotonic() - started) * 1000))
 
 
-def run_action(action_id: str, timeout_cap: int | None = None) -> Result:
+def run_action(
+    action_id: str, timeout_cap: int | None = None, expected_vault: str | None = None
+) -> Result:
     started = time.monotonic()
+    identity = f"{socket.gethostname()} · {ROOT}"
+    if not (ROOT / ".obsidian").is_dir() or not (ROOT / "1-Campaign").is_dir():
+        return Result(action_id, False, 64, "", f"No campaign vault owns this wrapper: {identity}", 0)
+    for source, value in (
+        ("VEILED_CHICAGO_VAULT_ROOT", os.environ.get("VEILED_CHICAGO_VAULT_ROOT", "")),
+        ("--expect-vault", expected_vault),
+    ):
+        if value is None or not value.strip():
+            continue
+        try:
+            target = Path(value.strip()).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            return Result(action_id, False, 64, "", f"Invalid {source} for {identity}: {exc}", 0)
+        if target != ROOT:
+            return Result(
+                action_id, False, 64, "",
+                f"Vault target mismatch: {source} resolves to {target}; wrapper belongs to {identity}. "
+                "No action was started. Select the intended vault and correct the local target setting.",
+                0,
+            )
     if action_id in COMMAND_ACTIONS:
         return run_command(action_id, COMMAND_ACTIONS[action_id], timeout_cap)
     map_action = MAP_ACTIONS.get(action_id)
@@ -616,6 +641,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     runner = subparsers.add_parser("run", help="Run one fixed action by ID.")
     runner.add_argument("action", choices=sorted([*COMMAND_ACTIONS, *MAP_ACTIONS]))
     runner.add_argument("--json", action="store_true")
+    runner.add_argument("--expect-vault", help="Require this canonical vault path before starting an action.")
     runner.add_argument("--timeout-seconds", type=int, help="Optional 2–300 second cap for foreground audits.")
     return parser.parse_args(argv)
 
@@ -628,7 +654,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.timeout_seconds is not None and not 2 <= args.timeout_seconds <= 300:
         raise SystemExit("--timeout-seconds must be between 2 and 300")
-    result = run_action(args.action, args.timeout_seconds)
+    result = run_action(args.action, args.timeout_seconds, args.expect_vault)
     emit(result, args.json)
     return 0 if result.ok else result.exit_code or 1
 

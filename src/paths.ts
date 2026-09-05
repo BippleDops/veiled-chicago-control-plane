@@ -34,6 +34,7 @@ export const VAULT_PATHS = {
   mapRegistry: "1-Campaign/DM/Map Bundles/Map Bundle Registry.md",
   playerPortal: "1-Campaign/Party/Player Portal.md",
   quickSearch: "1-Campaign/DM/Quick Search.md",
+  campaignGaps: "1-Campaign/DM/Quest Dependency Graph.md",
   vaultHealth: "1-Campaign/DM/Vault Health.md",
   quickCapture: "1-Campaign/DM/Operations Inbox/Quick Capture.md",
   sessionsBase: "1-Campaign/DM/Databases/Sessions Database.base",
