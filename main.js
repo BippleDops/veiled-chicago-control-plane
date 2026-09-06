@@ -260,6 +260,7 @@ var RouteHistory = class {
     }
     this.entries = [initialRoute];
   }
+  capacity;
   entries;
   cursor = 0;
   /** The route currently selected by the history cursor. */
@@ -457,6 +458,8 @@ var CoreWebViewerController = class {
     this.workspace = workspace;
     this.waitOptions = waitOptions;
   }
+  workspace;
+  waitOptions;
   pending = /* @__PURE__ */ new Map();
   open(url) {
     if (canonicalWebViewerUrl(url) !== url) {
@@ -1252,6 +1255,7 @@ var ControlActionSearchModal = class extends import_obsidian.FuzzySuggestModal {
       { command: "esc", purpose: "close" }
     ]);
   }
+  options;
   favorites;
   recents;
   choseAction = false;
@@ -2856,6 +2860,7 @@ var ControlPlaneSettingTab = class extends import_obsidian2.PluginSettingTab {
     super(app, plugin);
     this.plugin = plugin;
   }
+  plugin;
   display() {
     const { containerEl } = this;
     containerEl.empty();
@@ -2996,6 +3001,8 @@ var TransactionBroker = class {
     this.app = app;
     this.host = host;
   }
+  app;
+  host;
   transactionInProgress = false;
   async executeReviewedProposal(proposal) {
     if (this.host.isUnloading()) throw new Error("The plugin is unloading; transaction execution is blocked.");
@@ -3292,6 +3299,7 @@ var ControlPlaneView = class extends import_obsidian4.ItemView {
     this.plugin = plugin;
     this.routeHistory = new RouteHistory(plugin.settings.activeRoute);
   }
+  plugin;
   instanceId = crypto.randomUUID().slice(0, 8);
   routeHistory;
   liveRegion = null;
@@ -4090,6 +4098,12 @@ var WorkflowFormModal = class extends import_obsidian5.Modal {
     this.onDismiss = onDismiss;
     for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
   }
+  heading;
+  description;
+  fields;
+  submitLabel;
+  onSubmit;
+  onDismiss;
   values = {};
   controls = /* @__PURE__ */ new Map();
   submitting = false;
@@ -4251,6 +4265,9 @@ var ProposalReviewModal = class extends import_obsidian5.Modal {
     this.onExecute = onExecute;
     this.onDismiss = onDismiss;
   }
+  proposal;
+  onExecute;
+  onDismiss;
   submitted = false;
   closed = false;
   previewSnapshot = "";
@@ -4438,6 +4455,9 @@ var ConfirmActionModal = class extends import_obsidian6.Modal {
     this.onConfirm = onConfirm;
     this.onDismiss = onDismiss;
   }
+  message;
+  onConfirm;
+  onDismiss;
   confirmed = false;
   onOpen() {
     this.modalEl.addClass("vc-control-confirm-modal");
@@ -4483,6 +4503,9 @@ var SessionRoomSuggestModal = class extends import_obsidian6.FuzzySuggestModal {
       { command: "esc", purpose: "close" }
     ]);
   }
+  choices;
+  onChoose;
+  onDismiss;
   onOpen() {
     super.onOpen();
     this.modalEl.addClass("vc-control-session-room-modal");

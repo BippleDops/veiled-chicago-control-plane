@@ -23,8 +23,8 @@
     "verify": "npm run typecheck && npm test && npm run build && npm run release:check"
   },
   "devDependencies": {
-    "@types/node": "^22.19.20",
-    "esbuild": "^0.25.11",
+    "@types/node": "^22.20.1",
+    "esbuild": "^0.28.2",
     "obsidian": "^1.13.0",
     "tslib": "^2.8.1",
     "typescript": "^5.7.2"
