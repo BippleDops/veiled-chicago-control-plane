@@ -10,7 +10,8 @@ const testEntries = [
   "tests/ui-contract.test.ts",
   "tests/web-viewer.test.ts",
   "tests/style-contract.test.ts",
-  "tests/process-env.test.ts"
+  "tests/process-env.test.ts",
+  "tests/environment.test.ts"
 ];
 
 for (const entryPoint of testEntries) {

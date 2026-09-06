@@ -1401,6 +1401,79 @@ function capabilityRuntimeStatus(definition, probe) {
   return { state, available, required, missing };
 }
 
+// src/environment.ts
+var DEFAULT_ENVIRONMENT_SETTINGS = {
+  obsidianBinPath: "/opt/homebrew/bin/obsidian",
+  n8nBinPath: "/opt/homebrew/bin/n8n",
+  ffmpegBinPath: "/opt/homebrew/bin/ffmpeg",
+  whisperBinPath: "/opt/homebrew/bin/whisper-cli",
+  whisperModelPath: "~/.cache/openwhispr/whisper-models/ggml-base.bin",
+  pythonPath: "python3"
+};
+var ENVIRONMENT_SETTING_DEFINITIONS = [
+  {
+    key: "pythonPath",
+    name: "Python interpreter",
+    description: "Executable used to launch the companion wrapper with exact action IDs. A bare name is resolved from the desktop app's PATH; an absolute path avoids that lookup."
+  },
+  {
+    key: "obsidianBinPath",
+    name: "Obsidian CLI path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "n8nBinPath",
+    name: "n8n path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "ffmpegBinPath",
+    name: "ffmpeg path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "whisperBinPath",
+    name: "whisper-cli path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "whisperModelPath",
+    name: "Whisper model path",
+    description: "Display-only health check. A leading ~ expands to the home directory."
+  }
+];
+var ENVIRONMENT_TOOL_CHECKS = [
+  { key: "obsidianBinPath", label: "Obsidian CLI" },
+  { key: "n8nBinPath", label: "n8n" },
+  { key: "ffmpegBinPath", label: "ffmpeg" },
+  { key: "whisperBinPath", label: "whisper-cli" }
+];
+var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+function normalizeEnvironmentSetting(key, value) {
+  if (typeof value !== "string") return DEFAULT_ENVIRONMENT_SETTINGS[key];
+  const trimmed = value.trim();
+  if (!trimmed || CONTROL_CHARACTERS.test(trimmed)) return DEFAULT_ENVIRONMENT_SETTINGS[key];
+  return trimmed;
+}
+function normalizeEnvironmentSettings(saved) {
+  return {
+    obsidianBinPath: normalizeEnvironmentSetting("obsidianBinPath", saved.obsidianBinPath),
+    n8nBinPath: normalizeEnvironmentSetting("n8nBinPath", saved.n8nBinPath),
+    ffmpegBinPath: normalizeEnvironmentSetting("ffmpegBinPath", saved.ffmpegBinPath),
+    whisperBinPath: normalizeEnvironmentSetting("whisperBinPath", saved.whisperBinPath),
+    whisperModelPath: normalizeEnvironmentSetting("whisperModelPath", saved.whisperModelPath),
+    pythonPath: normalizeEnvironmentSetting("pythonPath", saved.pythonPath)
+  };
+}
+function expandHomePath(path, home) {
+  if (path === "~") return home ?? "";
+  if (path.startsWith("~/")) return `${home ?? ""}${path.slice(1)}`;
+  return path;
+}
+function isAbsoluteToolPath(path) {
+  return path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\");
+}
+
 // src/entity-navigator.ts
 var ENTITY_RESULT_LIMIT = 100;
 var ENTITY_TYPES = ["npc", "location", "faction", "item", "session"];
@@ -3093,6 +3166,7 @@ var CURRENT_STATE_PATH = VAULT_PATHS.currentState;
 var CURRENT_LEADS_PATH = VAULT_PATHS.currentLeads;
 var APPROVED_AUDIO_EXTENSIONS = /* @__PURE__ */ new Set(["aac", "flac", "m4a", "mp3", "ogg", "wav", "webm"]);
 var DEFAULT_SETTINGS = {
+  ...DEFAULT_ENVIRONMENT_SETTINGS,
   automationEnabled: false,
   autoProfiles: true,
   openNotesInNewTab: true,
@@ -4165,6 +4239,21 @@ var ControlPlaneSettingTab = class extends import_obsidian3.PluginSettingTab {
       });
       validate(String(this.plugin.settings.scriptTimeoutSeconds));
     });
+    containerEl.createEl("h3", { text: "Environment" });
+    containerEl.createEl("p", {
+      text: "Host-specific tool locations. Leave a field empty to use the compiled default shown as its placeholder. Only the Python interpreter is ever executed, and only with the fixed wrapper arguments."
+    });
+    const refreshHealth = (0, import_obsidian3.debounce)(() => void this.plugin.refreshViews(), 400, true);
+    for (const definition of ENVIRONMENT_SETTING_DEFINITIONS) {
+      new import_obsidian3.Setting(containerEl).setName(definition.name).setDesc(definition.description).addText((text) => {
+        text.inputEl.spellcheck = false;
+        text.setPlaceholder(DEFAULT_ENVIRONMENT_SETTINGS[definition.key]).setValue(this.plugin.settings[definition.key]).onChange(async (value) => {
+          this.plugin.settings[definition.key] = normalizeEnvironmentSetting(definition.key, value);
+          await this.plugin.saveSettings();
+          refreshHealth();
+        });
+      });
+    }
   }
 };
 var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
@@ -4320,6 +4409,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       }
     }
     this.settings = {
+      ...normalizeEnvironmentSettings(saved),
       automationEnabled: typeof saved.automationEnabled === "boolean" ? saved.automationEnabled : DEFAULT_SETTINGS.automationEnabled,
       autoProfiles: typeof saved.autoProfiles === "boolean" ? saved.autoProfiles : DEFAULT_SETTINGS.autoProfiles,
       openNotesInNewTab: typeof saved.openNotesInNewTab === "boolean" ? saved.openNotesInNewTab : DEFAULT_SETTINGS.openNotesInNewTab,
@@ -4836,12 +4926,6 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   getHealthChecks() {
     const active = this.activeSession();
-    const fixedTools = [
-      ["Obsidian CLI", "/opt/homebrew/bin/obsidian"],
-      ["n8n", "/opt/homebrew/bin/n8n"],
-      ["ffmpeg", "/opt/homebrew/bin/ffmpeg"],
-      ["whisper-cli", "/opt/homebrew/bin/whisper-cli"]
-    ];
     const checks = [
       {
         label: "Active session registry",
@@ -4867,18 +4951,26 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         label: "Automation wrapper",
         state: this.fileAt(VAULT_PATHS.controlWrapper) ? "pass" : "attention",
         detail: this.fileAt(VAULT_PATHS.controlWrapper) ? "Fixed-action wrapper present." : `${VAULT_PATHS.controlWrapper} is missing.`
+      },
+      {
+        label: "Python interpreter",
+        state: "info",
+        detail: isAbsoluteToolPath(this.settings.pythonPath) ? `Wrapper launches ${this.settings.pythonPath}.` : `Wrapper launches ${this.settings.pythonPath} as resolved from the desktop app's PATH; set an absolute path in Settings \u2192 Environment to pin it.`
       }
     ];
-    for (const [label, path] of fixedTools) {
+    for (const { key, label } of ENVIRONMENT_TOOL_CHECKS) {
+      const path = this.settings[key];
+      const present = (0, import_node_fs.existsSync)(path);
       checks.push({
         label,
-        state: (0, import_node_fs.existsSync)(path) ? "pass" : "attention",
-        detail: (0, import_node_fs.existsSync)(path) ? `Available at ${path}.` : `Not found at reviewed path ${path}.`
+        state: present ? "pass" : "attention",
+        detail: present ? `Available at ${path}.` : `Not found at configured path ${path}.`
       });
     }
+    const whisperModelPath = expandHomePath(this.settings.whisperModelPath, process.env.HOME);
     checks.push({
       label: "Whisper model",
-      state: (0, import_node_fs.existsSync)(`${process.env.HOME ?? ""}/.cache/openwhispr/whisper-models/ggml-base.bin`) ? "pass" : "attention",
+      state: (0, import_node_fs.existsSync)(whisperModelPath) ? "pass" : "attention",
       detail: "Transcription remains receipt-only until a separate reviewed runner is enabled."
     });
     return checks;
@@ -5473,7 +5565,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     return new Promise((resolve, reject) => {
       let child;
       child = (0, import_node_child_process.execFile)(
-        "python3",
+        this.settings.pythonPath,
         [
           scriptPath,
           "run",

@@ -1,5 +1,6 @@
 import {
   App,
+  debounce,
   FileView,
   FileSystemAdapter,
   FuzzySuggestModal,
@@ -32,6 +33,16 @@ import {
 } from "./actions";
 import { ControlActionSearchModal } from "./command-search";
 import { INTERFACE_CAPABILITIES, capabilityRuntimeStatus } from "./capabilities";
+import {
+  DEFAULT_ENVIRONMENT_SETTINGS,
+  ENVIRONMENT_SETTING_DEFINITIONS,
+  ENVIRONMENT_TOOL_CHECKS,
+  expandHomePath,
+  isAbsoluteToolPath,
+  normalizeEnvironmentSetting,
+  normalizeEnvironmentSettings,
+  type EnvironmentSettings
+} from "./environment";
 import {
   buildEntityIndex,
   deriveEntityType,
@@ -109,7 +120,7 @@ const CURRENT_STATE_PATH = VAULT_PATHS.currentState;
 const CURRENT_LEADS_PATH = VAULT_PATHS.currentLeads;
 const APPROVED_AUDIO_EXTENSIONS = new Set(["aac", "flac", "m4a", "mp3", "ogg", "wav", "webm"]);
 
-interface ControlPlaneSettings {
+interface ControlPlaneSettings extends EnvironmentSettings {
   automationEnabled: boolean;
   autoProfiles: boolean;
   openNotesInNewTab: boolean;
@@ -186,6 +197,7 @@ interface PluginManagerCompat {
 }
 
 const DEFAULT_SETTINGS: ControlPlaneSettings = {
+  ...DEFAULT_ENVIRONMENT_SETTINGS,
   automationEnabled: false,
   autoProfiles: true,
   openNotesInNewTab: true,
@@ -1439,6 +1451,28 @@ class ControlPlaneSettingTab extends PluginSettingTab {
       });
       validate(String(this.plugin.settings.scriptTimeoutSeconds));
     });
+
+    containerEl.createEl("h3", { text: "Environment" });
+    containerEl.createEl("p", {
+      text: "Host-specific tool locations. Leave a field empty to use the compiled default shown as its placeholder. Only the Python interpreter is ever executed, and only with the fixed wrapper arguments."
+    });
+    const refreshHealth = debounce(() => void this.plugin.refreshViews(), 400, true);
+    for (const definition of ENVIRONMENT_SETTING_DEFINITIONS) {
+      new Setting(containerEl)
+        .setName(definition.name)
+        .setDesc(definition.description)
+        .addText((text) => {
+          text.inputEl.spellcheck = false;
+          text
+            .setPlaceholder(DEFAULT_ENVIRONMENT_SETTINGS[definition.key])
+            .setValue(this.plugin.settings[definition.key])
+            .onChange(async (value) => {
+              this.plugin.settings[definition.key] = normalizeEnvironmentSetting(definition.key, value);
+              await this.plugin.saveSettings();
+              refreshHealth();
+            });
+        });
+    }
   }
 }
 
@@ -1611,6 +1645,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       }
     }
     this.settings = {
+      ...normalizeEnvironmentSettings(saved),
       automationEnabled:
         typeof saved.automationEnabled === "boolean" ? saved.automationEnabled : DEFAULT_SETTINGS.automationEnabled,
       autoProfiles: typeof saved.autoProfiles === "boolean" ? saved.autoProfiles : DEFAULT_SETTINGS.autoProfiles,
@@ -2204,12 +2239,6 @@ export default class VeiledChicagoControlPlane extends Plugin {
 
   getHealthChecks(): HealthCheck[] {
     const active = this.activeSession();
-    const fixedTools = [
-      ["Obsidian CLI", "/opt/homebrew/bin/obsidian"],
-      ["n8n", "/opt/homebrew/bin/n8n"],
-      ["ffmpeg", "/opt/homebrew/bin/ffmpeg"],
-      ["whisper-cli", "/opt/homebrew/bin/whisper-cli"]
-    ] as const;
     const checks: HealthCheck[] = [
       {
         label: "Active session registry",
@@ -2237,18 +2266,28 @@ export default class VeiledChicagoControlPlane extends Plugin {
         detail: this.fileAt(VAULT_PATHS.controlWrapper)
           ? "Fixed-action wrapper present."
           : `${VAULT_PATHS.controlWrapper} is missing.`
+      },
+      {
+        label: "Python interpreter",
+        state: "info",
+        detail: isAbsoluteToolPath(this.settings.pythonPath)
+          ? `Wrapper launches ${this.settings.pythonPath}.`
+          : `Wrapper launches ${this.settings.pythonPath} as resolved from the desktop app's PATH; set an absolute path in Settings → Environment to pin it.`
       }
     ];
-    for (const [label, path] of fixedTools) {
+    for (const { key, label } of ENVIRONMENT_TOOL_CHECKS) {
+      const path = this.settings[key];
+      const present = existsSync(path);
       checks.push({
         label,
-        state: existsSync(path) ? "pass" : "attention",
-        detail: existsSync(path) ? `Available at ${path}.` : `Not found at reviewed path ${path}.`
+        state: present ? "pass" : "attention",
+        detail: present ? `Available at ${path}.` : `Not found at configured path ${path}.`
       });
     }
+    const whisperModelPath = expandHomePath(this.settings.whisperModelPath, process.env.HOME);
     checks.push({
       label: "Whisper model",
-      state: existsSync(`${process.env.HOME ?? ""}/.cache/openwhispr/whisper-models/ggml-base.bin`) ? "pass" : "attention",
+      state: existsSync(whisperModelPath) ? "pass" : "attention",
       detail: "Transcription remains receipt-only until a separate reviewed runner is enabled."
     });
     return checks;
@@ -2886,7 +2925,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return new Promise((resolve, reject) => {
       let child: ChildProcess;
       child = execFile(
-        "python3",
+        this.settings.pythonPath,
         [
           scriptPath,
           "run",
