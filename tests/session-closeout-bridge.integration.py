@@ -33,7 +33,7 @@ def main() -> None:
             (root / ".obsidian").mkdir(exist_ok=True)
             scripts = root / "9-System/Automation/scripts"
             scripts.mkdir(parents=True, exist_ok=True)
-            for name in ("campaign_closeout.py", "session_authority.py", "player_package.py", "vault_root.py"):
+            for name in ("campaign_closeout.py", "session_authority.py", "player_package.py", "vault_root.py", "bounded_file_read.py"):
                 shutil.copyfile(args.vault / "9-System/Automation/scripts" / name, scripts / name)
             sealed = fixture.no_change_sealed() if case in {"valid-no-change", "forged-empty-targets"} else fixture.sealed()
             transaction_path = root / ".tmp/campaign-closeout/session-10/sealed.json"

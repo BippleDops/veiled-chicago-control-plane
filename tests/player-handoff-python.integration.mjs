@@ -20,7 +20,7 @@ try {
   await mkdir(join(root, "9-System/Automation/scripts"), { recursive: true });
   await mkdir(join(root, "9-System/Apps/veiled-chicago-map"), { recursive: true });
   await writeFile(join(root, "9-System/Apps/veiled-chicago-map/package.json"), JSON.stringify({ name: "veiled-chicago-map" }));
-  for (const name of ["session_operations.py", "check_live_edge.py", "session_authority.py", "vault_root.py", "player_package.py"]) {
+  for (const name of ["session_operations.py", "check_live_edge.py", "session_authority.py", "vault_root.py", "player_package.py", "bounded_file_read.py"]) {
     await copyFile(join(values.vault, "9-System/Automation/scripts", name), join(root, "9-System/Automation/scripts", name));
   }
   await writeFile(join(root, sourcePath), `${metadata}\n# Reviewed card\n\nPublic text. [[released-child|Reviewed detail]]\n<!-- FIXTURE_PRIVATE_COMMENT -->\n%% FIXTURE_PRIVATE_OBSIDIAN_COMMENT %%\n`);
