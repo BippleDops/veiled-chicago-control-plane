@@ -28,7 +28,7 @@ __export(main_exports, {
   profilesForPath: () => profilesForPath
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian3 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var import_node_child_process = require("node:child_process");
 var import_node_fs = require("node:fs");
 
@@ -1313,167 +1313,6 @@ var ControlActionSearchModal = class extends import_obsidian.FuzzySuggestModal {
   }
 };
 
-// src/capabilities.ts
-var INTERFACE_CAPABILITIES = [
-  {
-    id: "workflow-authority",
-    capability: "Campaign workflow and reviewed creation",
-    owner: "Veiled Chicago Control Plane",
-    boundary: "Sole mutation authority; note content cannot add actions.",
-    builtIn: true
-  },
-  {
-    id: "context-toolbar",
-    capability: "Contextual note controls",
-    owner: "Note Toolbar",
-    boundary: "Fixed command and file launchers only; no script items.",
-    pluginIds: ["note-toolbar"]
-  },
-  {
-    id: "body-search",
-    capability: "Local full-text retrieval",
-    owner: "Omnisearch",
-    boundary: "Read-only local index; optional HTTP server is outside this plugin.",
-    pluginIds: ["omnisearch"],
-    commandIds: ["omnisearch:show-modal"]
-  },
-  {
-    id: "filename-navigation",
-    capability: "Filename navigation and saved routes",
-    owner: "Obsidian Quick Switcher, Bookmarks, and Workspaces",
-    boundary: "Native navigation only; no workflow writes.",
-    commandIds: ["switcher:open", "bookmarks:open", "workspaces:open-modal"]
-  },
-  {
-    id: "structured-indexes",
-    capability: "Structured indexes",
-    owner: "Obsidian Bases and Dataview",
-    boundary: "Bases-first for new indexes; no bulk query migration.",
-    pluginIds: ["dataview"]
-  },
-  {
-    id: "world-maps",
-    capability: "World maps and local map application",
-    owner: "Leaflet and Obsidian Web Viewer",
-    boundary: "Existing map corpus plus fixed, validated Web Viewer routes; no inferred geography or arbitrary URLs.",
-    pluginIds: ["obsidian-leaflet-plugin"],
-    builtIn: true
-  },
-  {
-    id: "tabletop-runtime",
-    capability: "Tabletop runtime",
-    owner: "Dice Roller, Fantasy Statblocks, Initiative Tracker, and D&D UI Toolkit",
-    boundary: "Retained until contract-equivalent first-party migrations exist.",
-    pluginIds: ["obsidian-dice-roller", "obsidian-5e-statblocks", "initiative-tracker", "dnd-ui-toolkit"]
-  },
-  {
-    id: "managed-interactions",
-    capability: "Managed note interactions",
-    owner: "Meta Bind and Templater",
-    boundary: "Retained for existing reviewed bindings; not a second creation authority.",
-    pluginIds: ["obsidian-meta-bind-plugin", "templater-obsidian"]
-  },
-  {
-    id: "local-operations",
-    capability: "Local operations bridge",
-    owner: "Lean Terminal and Local REST API",
-    boundary: "Local, explicit adapters; credentials and listeners remain externally managed.",
-    pluginIds: ["lean-terminal", "obsidian-local-rest-api"]
-  },
-  {
-    id: "presentation-policy",
-    capability: "Presentation and view-mode policy",
-    owner: "Style Settings and Force View Mode",
-    boundary: "Presentation only; never an audience or access-control boundary.",
-    pluginIds: ["obsidian-style-settings", "obsidian-view-mode-by-frontmatter"]
-  }
-];
-function capabilityRuntimeStatus(definition, probe) {
-  const checks = [
-    ...definition.builtIn ? [{ id: "built-in", available: true }] : [],
-    ...(definition.pluginIds ?? []).map((id) => ({ id, available: probe.pluginEnabled(id) })),
-    ...(definition.commandIds ?? []).map((id) => ({ id, available: probe.commandAvailable(id) }))
-  ];
-  const available = checks.filter((check) => check.available).length;
-  const missing = checks.filter((check) => !check.available).map((check) => check.id);
-  const required = checks.length;
-  const state = available === required ? "available" : available === 0 ? "unavailable" : "partial";
-  return { state, available, required, missing };
-}
-
-// src/environment.ts
-var DEFAULT_ENVIRONMENT_SETTINGS = {
-  obsidianBinPath: "/opt/homebrew/bin/obsidian",
-  n8nBinPath: "/opt/homebrew/bin/n8n",
-  ffmpegBinPath: "/opt/homebrew/bin/ffmpeg",
-  whisperBinPath: "/opt/homebrew/bin/whisper-cli",
-  whisperModelPath: "~/.cache/openwhispr/whisper-models/ggml-base.bin",
-  pythonPath: "python3"
-};
-var ENVIRONMENT_SETTING_DEFINITIONS = [
-  {
-    key: "pythonPath",
-    name: "Python interpreter",
-    description: "Executable used to launch the companion wrapper with exact action IDs. A bare name is resolved from the desktop app's PATH; an absolute path avoids that lookup."
-  },
-  {
-    key: "obsidianBinPath",
-    name: "Obsidian CLI path",
-    description: "Display-only health check; nothing is executed."
-  },
-  {
-    key: "n8nBinPath",
-    name: "n8n path",
-    description: "Display-only health check; nothing is executed."
-  },
-  {
-    key: "ffmpegBinPath",
-    name: "ffmpeg path",
-    description: "Display-only health check; nothing is executed."
-  },
-  {
-    key: "whisperBinPath",
-    name: "whisper-cli path",
-    description: "Display-only health check; nothing is executed."
-  },
-  {
-    key: "whisperModelPath",
-    name: "Whisper model path",
-    description: "Display-only health check. A leading ~ expands to the home directory."
-  }
-];
-var ENVIRONMENT_TOOL_CHECKS = [
-  { key: "obsidianBinPath", label: "Obsidian CLI" },
-  { key: "n8nBinPath", label: "n8n" },
-  { key: "ffmpegBinPath", label: "ffmpeg" },
-  { key: "whisperBinPath", label: "whisper-cli" }
-];
-var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
-function normalizeEnvironmentSetting(key, value) {
-  if (typeof value !== "string") return DEFAULT_ENVIRONMENT_SETTINGS[key];
-  const trimmed = value.trim();
-  if (!trimmed || CONTROL_CHARACTERS.test(trimmed)) return DEFAULT_ENVIRONMENT_SETTINGS[key];
-  return trimmed;
-}
-function normalizeEnvironmentSettings(saved) {
-  return {
-    obsidianBinPath: normalizeEnvironmentSetting("obsidianBinPath", saved.obsidianBinPath),
-    n8nBinPath: normalizeEnvironmentSetting("n8nBinPath", saved.n8nBinPath),
-    ffmpegBinPath: normalizeEnvironmentSetting("ffmpegBinPath", saved.ffmpegBinPath),
-    whisperBinPath: normalizeEnvironmentSetting("whisperBinPath", saved.whisperBinPath),
-    whisperModelPath: normalizeEnvironmentSetting("whisperModelPath", saved.whisperModelPath),
-    pythonPath: normalizeEnvironmentSetting("pythonPath", saved.pythonPath)
-  };
-}
-function expandHomePath(path, home) {
-  if (path === "~") return home ?? "";
-  if (path.startsWith("~/")) return `${home ?? ""}${path.slice(1)}`;
-  return path;
-}
-function isAbsoluteToolPath(path) {
-  return path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\");
-}
-
 // src/entity-navigator.ts
 var ENTITY_RESULT_LIMIT = 100;
 var ENTITY_TYPES = ["npc", "location", "faction", "item", "session"];
@@ -1677,6 +1516,132 @@ function filterEntityIndex(index, filters = {}) {
     truncated: matches.length > items.length,
     facets
   };
+}
+
+// src/environment.ts
+var DEFAULT_ENVIRONMENT_SETTINGS = {
+  obsidianBinPath: "/opt/homebrew/bin/obsidian",
+  n8nBinPath: "/opt/homebrew/bin/n8n",
+  ffmpegBinPath: "/opt/homebrew/bin/ffmpeg",
+  whisperBinPath: "/opt/homebrew/bin/whisper-cli",
+  whisperModelPath: "~/.cache/openwhispr/whisper-models/ggml-base.bin",
+  pythonPath: "python3"
+};
+var ENVIRONMENT_SETTING_DEFINITIONS = [
+  {
+    key: "pythonPath",
+    name: "Python interpreter",
+    description: "Executable used to launch the companion wrapper with exact action IDs. A bare name is resolved from the desktop app's PATH; an absolute path avoids that lookup."
+  },
+  {
+    key: "obsidianBinPath",
+    name: "Obsidian CLI path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "n8nBinPath",
+    name: "n8n path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "ffmpegBinPath",
+    name: "ffmpeg path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "whisperBinPath",
+    name: "whisper-cli path",
+    description: "Display-only health check; nothing is executed."
+  },
+  {
+    key: "whisperModelPath",
+    name: "Whisper model path",
+    description: "Display-only health check. A leading ~ expands to the home directory."
+  }
+];
+var ENVIRONMENT_TOOL_CHECKS = [
+  { key: "obsidianBinPath", label: "Obsidian CLI" },
+  { key: "n8nBinPath", label: "n8n" },
+  { key: "ffmpegBinPath", label: "ffmpeg" },
+  { key: "whisperBinPath", label: "whisper-cli" }
+];
+var CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+function normalizeEnvironmentSetting(key, value) {
+  if (typeof value !== "string") return DEFAULT_ENVIRONMENT_SETTINGS[key];
+  const trimmed = value.trim();
+  if (!trimmed || CONTROL_CHARACTERS.test(trimmed)) return DEFAULT_ENVIRONMENT_SETTINGS[key];
+  return trimmed;
+}
+function normalizeEnvironmentSettings(saved) {
+  return {
+    obsidianBinPath: normalizeEnvironmentSetting("obsidianBinPath", saved.obsidianBinPath),
+    n8nBinPath: normalizeEnvironmentSetting("n8nBinPath", saved.n8nBinPath),
+    ffmpegBinPath: normalizeEnvironmentSetting("ffmpegBinPath", saved.ffmpegBinPath),
+    whisperBinPath: normalizeEnvironmentSetting("whisperBinPath", saved.whisperBinPath),
+    whisperModelPath: normalizeEnvironmentSetting("whisperModelPath", saved.whisperModelPath),
+    pythonPath: normalizeEnvironmentSetting("pythonPath", saved.pythonPath)
+  };
+}
+function expandHomePath(path, home) {
+  if (path === "~") return home ?? "";
+  if (path.startsWith("~/")) return `${home ?? ""}${path.slice(1)}`;
+  return path;
+}
+function isAbsoluteToolPath(path) {
+  return path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\");
+}
+
+// src/health.ts
+function buildHealthChecks(context) {
+  const { activeSession, environment } = context;
+  const checks = [
+    {
+      label: "Active session registry",
+      state: activeSession ? "pass" : "attention",
+      detail: activeSession ? `${activeSession.displayName} \xB7 ${activeSession.roomPath}` : "Not selected; filename inference remains disabled."
+    },
+    {
+      label: "AI mutation policy",
+      state: "info",
+      detail: "Plugin mutations are proposal-only; external AI/provider enforcement is not verified."
+    },
+    {
+      label: "Context profile",
+      state: "info",
+      detail: `${context.activeContextProfile}; guarded configuration, not provider-enforced.`
+    },
+    {
+      label: "Ollama contract",
+      state: "info",
+      detail: "Expected at 127.0.0.1:11434; this plugin performs no background network probe."
+    },
+    {
+      label: "Automation wrapper",
+      state: context.wrapperPresent ? "pass" : "attention",
+      detail: context.wrapperPresent ? "Fixed-action wrapper present." : `${context.wrapperPath} is missing.`
+    },
+    {
+      label: "Python interpreter",
+      state: "info",
+      detail: isAbsoluteToolPath(environment.pythonPath) ? `Wrapper launches ${environment.pythonPath}.` : `Wrapper launches ${environment.pythonPath} as resolved from the desktop app's PATH; set an absolute path in Settings \u2192 Environment to pin it.`
+    }
+  ];
+  for (const { key, label } of ENVIRONMENT_TOOL_CHECKS) {
+    const path = environment[key];
+    const present = context.pathExists(path);
+    checks.push({
+      label,
+      state: present ? "pass" : "attention",
+      detail: present ? `Available at ${path}.` : `Not found at configured path ${path}.`
+    });
+  }
+  const whisperModelPath = expandHomePath(environment.whisperModelPath, context.homeDirectory);
+  checks.push({
+    label: "Whisper model",
+    state: context.pathExists(whisperModelPath) ? "pass" : "attention",
+    detail: "Transcription remains receipt-only until a separate reviewed runner is enabled."
+  });
+  return checks;
 }
 
 // src/operating.ts
@@ -2773,330 +2738,44 @@ ${runSelectionEvidenceMarkdown(selectionEvidence)}- **Current-state facts used:*
   return proposal;
 }
 
-// src/workflow-ui.ts
+// src/settings.ts
+var DEFAULT_SETTINGS = {
+  ...DEFAULT_ENVIRONMENT_SETTINGS,
+  automationEnabled: false,
+  autoProfiles: true,
+  openNotesInNewTab: true,
+  confirmScriptActions: true,
+  mapUrl: "http://127.0.0.1:5173/",
+  scriptTimeoutSeconds: 45,
+  maxOutputCharacters: 12e3,
+  activeSessionRoom: null,
+  activeSessionName: null,
+  activeContextProfile: "session-live",
+  activeRoute: "home",
+  startupSurface: "control-plane",
+  favoriteActionIds: [],
+  recentActions: [],
+  recentRuns: [],
+  recentTransactions: [],
+  proposalReplayIds: []
+};
+function asRecord(value) {
+  return value && typeof value === "object" ? value : {};
+}
+function isRunRecord(value) {
+  const record = asRecord(value);
+  return typeof record.actionId === "string" && ACTION_BY_ID.has(record.actionId) && typeof record.title === "string" && typeof record.ok === "boolean" && isCanonicalIsoTimestamp(record.timestamp) && typeof record.durationMs === "number" && Number.isFinite(record.durationMs) && record.durationMs >= 0 && typeof record.output === "string";
+}
+function isTransactionRecord(value) {
+  const record = asRecord(value);
+  return typeof record.id === "string" && typeof record.title === "string" && typeof record.ok === "boolean" && isCanonicalIsoTimestamp(record.timestamp) && typeof record.operationCount === "number" && Number.isInteger(record.operationCount) && record.operationCount >= 0 && typeof record.summary === "string";
+}
+function isContextProfileId(value) {
+  return typeof value === "string" && CONTEXT_PROFILES.some((profile) => profile.id === value);
+}
+
+// src/settings-tab.ts
 var import_obsidian2 = require("obsidian");
-var WorkflowFormModal = class extends import_obsidian2.Modal {
-  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0) {
-    super(app);
-    this.heading = heading;
-    this.description = description;
-    this.fields = fields;
-    this.submitLabel = submitLabel;
-    this.onSubmit = onSubmit;
-    this.onDismiss = onDismiss;
-    for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
-  }
-  values = {};
-  controls = /* @__PURE__ */ new Map();
-  submitting = false;
-  errorEl = null;
-  errorId = "";
-  submitButton = null;
-  onOpen() {
-    this.modalEl.addClass("vc-control-workflow-modal");
-    const titleId = `vcg-workflow-title-${crypto.randomUUID()}`;
-    const descriptionId = `vcg-workflow-description-${crypto.randomUUID()}`;
-    const errorId = `vcg-workflow-error-${crypto.randomUUID()}`;
-    this.errorId = errorId;
-    this.titleEl.id = titleId;
-    this.titleEl.setText(this.heading);
-    this.contentEl.createEl("p", { cls: "vc-control-workflow-intro", text: this.description, attr: { id: descriptionId } });
-    this.modalEl.setAttr("aria-labelledby", titleId);
-    this.modalEl.setAttr("aria-describedby", `${descriptionId} ${errorId}`);
-    this.errorEl = this.contentEl.createEl("p", {
-      cls: "vc-control-workflow-error",
-      attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
-    });
-    for (const field of this.fields) {
-      const setting = new import_obsidian2.Setting(this.contentEl).setName(`${field.label}${field.required ? " *" : ""}`);
-      if (field.description) setting.setDesc(field.description);
-      const fieldId = `vcg-field-${field.id}-${crypto.randomUUID()}`;
-      const labelId = `${fieldId}-label`;
-      setting.nameEl.id = labelId;
-      const describeControl = (control) => {
-        control.id = fieldId;
-        this.controls.set(field.id, control);
-        control.setAttr("aria-labelledby", labelId);
-        if (field.required) control.setAttr("aria-required", "true");
-        if (field.description) {
-          const descriptionElement = setting.descEl;
-          descriptionElement.id = `${fieldId}-description`;
-          control.setAttr("aria-describedby", descriptionElement.id);
-        }
-      };
-      if (field.type === "text") {
-        setting.addText((component) => {
-          describeControl(component.inputEl);
-          component.setValue(String(this.values[field.id] ?? ""));
-          if (field.placeholder) component.setPlaceholder(field.placeholder);
-          component.onChange((value) => {
-            this.updateValue(field, value);
-          });
-        });
-      } else if (field.type === "textarea") {
-        setting.addTextArea((component) => {
-          describeControl(component.inputEl);
-          component.setValue(String(this.values[field.id] ?? ""));
-          if (field.placeholder) component.setPlaceholder(field.placeholder);
-          component.onChange((value) => {
-            this.updateValue(field, value);
-          });
-        });
-      } else if (field.type === "select") {
-        setting.addDropdown((component) => {
-          describeControl(component.selectEl);
-          component.addOptions({ ...field.options });
-          component.setValue(String(this.values[field.id] ?? ""));
-          component.onChange((value) => {
-            this.updateValue(field, value);
-          });
-        });
-      } else {
-        setting.addToggle((component) => {
-          describeControl(component.toggleEl);
-          component.setValue(Boolean(this.values[field.id])).onChange((value) => {
-            this.updateValue(field, value);
-          });
-        });
-      }
-    }
-    const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
-    const cancel = actions.createEl("button", { text: "Cancel" });
-    cancel.type = "button";
-    cancel.addEventListener("click", () => this.close());
-    this.submitButton = actions.createEl("button", { cls: "mod-cta", text: this.submitLabel });
-    this.submitButton.type = "button";
-    this.submitButton.addEventListener("click", () => void this.submit());
-    window.setTimeout(() => this.modalEl.querySelector("input, textarea, select")?.focus(), 0);
-  }
-  onClose() {
-    this.onDismiss();
-    this.controls.clear();
-    this.errorEl = null;
-    this.errorId = "";
-    this.submitButton = null;
-    this.contentEl.empty();
-  }
-  async submit() {
-    if (this.submitting) return;
-    const missing = this.fields.filter((field) => this.isMissing(field));
-    if (missing.length > 0) {
-      const message = `Required: ${missing.map((field) => field.label).join(", ")}.`;
-      for (const field of missing) this.markInvalid(field.id);
-      this.showError(message);
-      this.controls.get(missing[0]?.id ?? "")?.focus();
-      new import_obsidian2.Notice(message);
-      return;
-    }
-    this.submitting = true;
-    if (this.submitButton) this.submitButton.disabled = true;
-    try {
-      await this.onSubmit({ ...this.values });
-      this.close();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.showError(message);
-      new import_obsidian2.Notice(`Control Plane: ${message}`, 1e4);
-    } finally {
-      this.submitting = false;
-      if (this.submitButton) this.submitButton.disabled = false;
-    }
-  }
-  showError(message) {
-    if (!this.errorEl) return;
-    this.errorEl.removeAttribute("hidden");
-    this.errorEl.setText(message);
-  }
-  updateValue(field, value) {
-    this.values[field.id] = value;
-    if (!this.isMissing(field)) this.clearInvalid(field.id);
-  }
-  isMissing(field) {
-    if (!field.required) return false;
-    const value = this.values[field.id];
-    return typeof value === "boolean" ? !value : typeof value !== "string" || !value.trim();
-  }
-  markInvalid(fieldId) {
-    const control = this.controls.get(fieldId);
-    if (!control) return;
-    control.setAttr("aria-invalid", "true");
-    const descriptions = new Set((control.getAttr("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
-    descriptions.add(this.errorId);
-    control.setAttr("aria-describedby", [...descriptions].join(" "));
-  }
-  clearInvalid(fieldId) {
-    const control = this.controls.get(fieldId);
-    if (!control || control.getAttr("aria-invalid") !== "true") return;
-    control.removeAttribute("aria-invalid");
-    const descriptions = (control.getAttr("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== this.errorId);
-    if (descriptions.length > 0) control.setAttr("aria-describedby", descriptions.join(" "));
-    else control.removeAttribute("aria-describedby");
-    const remaining = this.fields.filter((field) => this.controls.get(field.id)?.getAttr("aria-invalid") === "true");
-    if (remaining.length > 0) {
-      this.showError(`Required: ${remaining.map((field) => field.label).join(", ")}.`);
-      return;
-    }
-    this.errorEl?.setAttr("hidden", "");
-    this.errorEl?.setText("");
-  }
-};
-var ProposalReviewModal = class extends import_obsidian2.Modal {
-  constructor(app, proposal, onExecute, onDismiss = () => void 0) {
-    super(app);
-    this.proposal = proposal;
-    this.onExecute = onExecute;
-    this.onDismiss = onDismiss;
-  }
-  submitted = false;
-  closed = false;
-  previewSnapshot = "";
-  errorEl = null;
-  baselineElements = /* @__PURE__ */ new Map();
-  evidenceBaselineElements = /* @__PURE__ */ new Map();
-  onOpen() {
-    this.closed = false;
-    validateProposal(this.proposal);
-    this.modalEl.addClass("vc-control-proposal-modal");
-    const titleId = `vcg-proposal-title-${crypto.randomUUID()}`;
-    const descriptionId = `vcg-proposal-description-${crypto.randomUUID()}`;
-    const errorId = `vcg-proposal-error-${crypto.randomUUID()}`;
-    this.titleEl.id = titleId;
-    this.titleEl.setText(`Review: ${this.proposal.title}`);
-    const policy = this.contentEl.createDiv({ cls: "vc-control-proposal-policy" });
-    policy.id = descriptionId;
-    this.modalEl.setAttr("aria-labelledby", titleId);
-    this.modalEl.setAttr("aria-describedby", `${descriptionId} ${errorId}`);
-    policy.createEl("strong", { text: "PROPOSE \u2192 HUMAN REVIEW \u2192 EXECUTE" });
-    policy.createEl("p", { text: this.proposal.summary });
-    policy.createEl("p", {
-      text: this.proposal.canonImpact === "candidate-only" ? "This creates or appends candidates only. It does not promote canon." : "This operation does not change canonical owners."
-    });
-    this.errorEl = this.contentEl.createEl("p", {
-      cls: "vc-control-workflow-error",
-      attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
-    });
-    const evidenceSources = this.proposal.evidenceSources ?? [];
-    if (evidenceSources.length > 0) {
-      const evidence = this.contentEl.createEl("section", { cls: "vc-control-proposal-evidence" });
-      evidence.createEl("h3", { text: "Evidence read set" });
-      evidence.createEl("p", {
-        text: "Each source must remain the same existing file from review through execution."
-      });
-      const evidenceList = evidence.createEl("ul");
-      for (const source of evidenceSources) {
-        const item = evidenceList.createEl("li");
-        item.createEl("code", { text: source.path });
-        const baseline = item.createEl("p", {
-          text: `Expected SHA-256 ${source.contentHash.slice(0, 16)}\u2026; capturing file baseline\u2026`
-        });
-        this.evidenceBaselineElements.set(source.path, baseline);
-      }
-    }
-    const list = this.contentEl.createEl("ol", { cls: "vc-control-proposal-list" });
-    for (const operation of this.proposal.operations) {
-      const item = list.createEl("li");
-      const details = item.createEl("details");
-      const summary = details.createEl("summary");
-      summary.createEl("code", { text: operation.kind.toUpperCase() });
-      summary.createSpan({ text: operation.path });
-      const target = this.app.vault.getAbstractFileByPath(operation.path);
-      const observed = target instanceof import_obsidian2.TFile ? "existing file" : target instanceof import_obsidian2.TFolder ? "folder (blocked)" : "missing";
-      details.createEl("p", { text: `Precondition: ${operationTargetPrecondition(operation)}` });
-      const baseline = details.createEl("p", { text: `Reviewed baseline: capturing ${observed}\u2026` });
-      this.baselineElements.set(operation.path, baseline);
-      if (operation.kind === "append" && operation.initialContents !== void 0) {
-        details.createEl("h4", { text: "Initializer used only if the target is missing" });
-        details.createEl("pre", { text: operation.initialContents });
-      }
-      details.createEl("h4", { text: operation.kind === "create" ? "New file" : "Append" });
-      details.createEl("pre", { text: operation.contents });
-    }
-    const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
-    const cancel = actions.createEl("button", { text: "Cancel" });
-    cancel.type = "button";
-    cancel.addEventListener("click", () => this.close());
-    const execute = actions.createEl("button", { cls: "mod-cta", text: "Execute reviewed proposal" });
-    execute.type = "button";
-    execute.disabled = true;
-    execute.setAttr("aria-busy", "true");
-    execute.setAttr("aria-describedby", errorId);
-    execute.addEventListener("click", () => void this.execute(execute));
-    window.setTimeout(() => cancel.focus(), 0);
-    void this.captureBaselines(execute);
-  }
-  onClose() {
-    this.closed = true;
-    this.onDismiss();
-    this.errorEl = null;
-    this.baselineElements.clear();
-    this.evidenceBaselineElements.clear();
-    this.contentEl.empty();
-  }
-  async execute(button) {
-    if (this.submitted) return;
-    this.submitted = true;
-    button.disabled = true;
-    try {
-      if (!this.previewSnapshot) throw new Error("Reviewed target baselines are not ready.");
-      const reviewed = JSON.parse(this.previewSnapshot);
-      validateReviewedProposal(reviewed);
-      await this.onExecute(reviewed);
-      this.close();
-    } catch (error) {
-      this.submitted = false;
-      button.disabled = false;
-      const message = error instanceof Error ? error.message : String(error);
-      this.errorEl?.removeAttribute("hidden");
-      this.errorEl?.setText(message);
-      new import_obsidian2.Notice(`Control Plane transaction failed: ${message}`, 12e3);
-    }
-  }
-  async captureBaselines(button) {
-    try {
-      const capture = async (path) => {
-        const target = this.app.vault.getAbstractFileByPath(path);
-        if (target instanceof import_obsidian2.TFolder) return buildTargetBaseline(path, "folder", null, null, null);
-        if (!(target instanceof import_obsidian2.TFile)) return buildTargetBaseline(path, "missing", null, null, null);
-        const contents = await this.app.vault.read(target);
-        return buildTargetBaseline(path, "file", contents, target.stat.mtime, target.stat.size);
-      };
-      const [targetBaselines, evidenceBaselines] = await Promise.all([
-        Promise.all(this.proposal.operations.map((operation) => capture(operation.path))),
-        Promise.all((this.proposal.evidenceSources ?? []).map((source) => capture(source.path)))
-      ]);
-      const reviewed = { ...this.proposal, targetBaselines, evidenceBaselines };
-      validateReviewedProposal(reviewed);
-      if (this.closed) return;
-      for (const baseline of targetBaselines) {
-        const element = this.baselineElements.get(baseline.path);
-        if (!element) continue;
-        const summary = baseline.kind === "file" ? `file \xB7 SHA-256 ${baseline.contentHash?.slice(0, 16)}\u2026 \xB7 ${baseline.size} bytes \xB7 mtime ${new Date(
-          baseline.mtime ?? 0
-        ).toISOString()}` : baseline.kind;
-        element.setText(`Reviewed baseline: ${summary}.`);
-      }
-      for (const baseline of evidenceBaselines) {
-        const element = this.evidenceBaselineElements.get(baseline.path);
-        if (!element) continue;
-        element.setText(
-          `Reviewed evidence: file \xB7 SHA-256 ${baseline.contentHash?.slice(0, 16)}\u2026 \xB7 ${baseline.size} bytes \xB7 mtime ${new Date(
-            baseline.mtime ?? 0
-          ).toISOString()}.`
-        );
-      }
-      this.previewSnapshot = JSON.stringify(reviewed);
-      button.disabled = false;
-      button.setAttr("aria-busy", "false");
-    } catch (error) {
-      if (this.closed) return;
-      const message = error instanceof Error ? error.message : String(error);
-      this.errorEl?.removeAttribute("hidden");
-      this.errorEl?.setText(`Target or evidence baseline capture failed: ${message}`);
-      button.disabled = true;
-      button.setAttr("aria-busy", "false");
-    }
-  }
-};
 
 // src/ui-contract.ts
 var STARTUP_SURFACES = ["control-plane", "none"];
@@ -3119,6 +2798,11 @@ function escapeSurface(contextOpen, moreOpen) {
   if (contextOpen) return "context";
   if (moreOpen) return "more";
   return null;
+}
+function attributeToken(value) {
+  if (typeof value !== "string") return null;
+  const token = value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+  return token || null;
 }
 function stableDomIdToken(value) {
   let hash = 2166136261;
@@ -3160,81 +2844,433 @@ function sanitizeAdStatblockMarkdown(markdown) {
 }
 var ENTITY_SEARCH_DEBOUNCE_MS = 180;
 
-// src/main.ts
-var VIEW_TYPE = "veiled-chicago-control-plane";
-var CURRENT_STATE_PATH = VAULT_PATHS.currentState;
-var CURRENT_LEADS_PATH = VAULT_PATHS.currentLeads;
-var APPROVED_AUDIO_EXTENSIONS = /* @__PURE__ */ new Set(["aac", "flac", "m4a", "mp3", "ogg", "wav", "webm"]);
-var DEFAULT_SETTINGS = {
-  ...DEFAULT_ENVIRONMENT_SETTINGS,
-  automationEnabled: false,
-  autoProfiles: true,
-  openNotesInNewTab: true,
-  confirmScriptActions: true,
-  mapUrl: "http://127.0.0.1:5173/",
-  scriptTimeoutSeconds: 45,
-  maxOutputCharacters: 12e3,
-  activeSessionRoom: null,
-  activeSessionName: null,
-  activeContextProfile: "session-live",
-  activeRoute: "home",
-  startupSurface: "control-plane",
-  favoriteActionIds: [],
-  recentActions: [],
-  recentRuns: [],
-  recentTransactions: [],
-  proposalReplayIds: []
-};
-function asRecord(value) {
-  return value && typeof value === "object" ? value : {};
-}
-function wikilinkTarget(value) {
-  if (typeof value !== "string") return null;
-  const match = value.match(/\[\[([^|\]#]+)(?:#[^|\]]*)?(?:\|[^\]]*)?\]\]/);
-  return match?.[1]?.trim() || null;
-}
-function wikilinkLabel(value) {
-  if (typeof value !== "string") return null;
-  const match = value.match(/\[\[[^\]]+\|([^\]]+)\]\]/);
-  if (match?.[1]) return match[1].trim();
-  return wikilinkTarget(value)?.split("/").pop() ?? null;
-}
-function normalizeDeployment(value) {
-  if (typeof value !== "string" || !value.trim()) return "UNDECLARED";
-  return value.trim().replace(/[-_]+/g, " ").toUpperCase();
-}
-function attributeToken(value) {
-  if (typeof value !== "string") return null;
-  const token = value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
-  return token || null;
-}
+// src/settings-tab.ts
 function setFieldValidation(input, error, valid, message) {
   input.setAttr("aria-invalid", String(!valid));
   input.toggleClass("is-invalid", !valid);
   error.hidden = valid;
   error.setText(valid ? "" : message);
 }
-function isRunRecord(value) {
-  const record = asRecord(value);
-  return typeof record.actionId === "string" && ACTION_BY_ID.has(record.actionId) && typeof record.title === "string" && typeof record.ok === "boolean" && isCanonicalIsoTimestamp(record.timestamp) && typeof record.durationMs === "number" && Number.isFinite(record.durationMs) && record.durationMs >= 0 && typeof record.output === "string";
+var ControlPlaneSettingTab = class extends import_obsidian2.PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+    containerEl.addClass("vc-control-settings");
+    containerEl.createEl("h2", { text: "Veiled Chicago Control Plane" });
+    containerEl.createEl("p", {
+      text: "The plugin never executes commands supplied by notes. Markdown control blocks can reference only compiled action IDs."
+    });
+    new import_obsidian2.Setting(containerEl).setName("Automatic workflow profiles").setDesc("Apply existing vcg-dashboard/session/dossier/data/map/handout classes by path and frontmatter without rewriting notes.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.autoProfiles).onChange(async (value) => {
+        this.plugin.settings.autoProfiles = value;
+        await this.plugin.saveSettings();
+        this.plugin.applyProfilesToAllLeaves();
+      })
+    );
+    new import_obsidian2.Setting(containerEl).setName("Startup surface").setDesc("Open or reuse one Control Plane tab when Obsidian's layout is ready, or leave the saved layout unchanged.").addDropdown(
+      (dropdown) => dropdown.addOption("control-plane", "Control Plane").addOption("none", "Saved layout only").setValue(this.plugin.settings.startupSurface).onChange(async (value) => {
+        this.plugin.settings.startupSurface = normalizeStartupSurface(value);
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian2.Setting(containerEl).setName("Active AI context profile").setDesc("Retrieval policy contract only. Every profile remains read-only toward canonical owners.").addDropdown((dropdown) => {
+      for (const profile of CONTEXT_PROFILES) dropdown.addOption(profile.id, profile.title);
+      dropdown.setValue(this.plugin.settings.activeContextProfile).onChange(async (value) => {
+        if (!isContextProfileId(value)) return;
+        await this.plugin.setActiveContextProfile(value);
+      });
+    });
+    const activeSession = this.plugin.activeSession();
+    const hasStoredSession = Boolean(
+      this.plugin.settings.activeSessionRoom || this.plugin.settings.activeSessionName
+    );
+    new import_obsidian2.Setting(containerEl).setName("Explicit active session room").setDesc(
+      activeSession ? `${activeSession.displayName}: ${activeSession.roomPath}` : hasStoredSession ? "Stored selection is unavailable or no longer an existing direct-child session folder. Select another room or clear it." : "Not selected. The plugin will not infer a room from filenames or next_session."
+    ).addButton(
+      (button) => button.setButtonText("Select").onClick(() => void this.plugin.executeAction("set-active-session-room", "command"))
+    ).addButton(
+      (button) => button.setButtonText("Clear").setDisabled(!hasStoredSession).onClick(async () => {
+        this.plugin.settings.activeSessionRoom = null;
+        this.plugin.settings.activeSessionName = null;
+        await this.plugin.saveSettings();
+        this.display();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian2.Setting(containerEl).setName("Open notes in new tabs").setDesc("Keep the control plane visible while opening campaign surfaces.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.openNotesInNewTab).onChange(async (value) => {
+        this.plugin.settings.openNotesInNewTab = value;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian2.Setting(containerEl).setName("Enable local automation").setDesc("Allow the desktop app to call the audited Python wrapper with exact action IDs. Navigation remains available when disabled.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.automationEnabled).onChange(async (value) => {
+        this.plugin.settings.automationEnabled = value;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshViews();
+      })
+    );
+    new import_obsidian2.Setting(containerEl).setName("Confirm process actions").setDesc("Require an in-app confirmation before starting or stopping the local map server.").addToggle(
+      (toggle) => toggle.setValue(this.plugin.settings.confirmScriptActions).onChange(async (value) => {
+        this.plugin.settings.confirmScriptActions = value;
+        await this.plugin.saveSettings();
+      })
+    );
+    const mapSetting = new import_obsidian2.Setting(containerEl).setName("Local map URL").setDesc("Loopback HTTP URL opened only in Obsidian's core Web Viewer.");
+    const mapErrorId = `vc-control-map-url-error-${crypto.randomUUID()}`;
+    const mapError = mapSetting.descEl.createDiv({
+      cls: "vc-control-setting-error",
+      attr: { id: mapErrorId, role: "status", "aria-live": "polite" }
+    });
+    mapSetting.addText((text) => {
+      text.inputEl.setAttr("aria-describedby", mapErrorId);
+      const validate = (value) => {
+        const trimmed = value.trim();
+        const valid = Boolean(trimmed && isSafeMapUrl(trimmed));
+        setFieldValidation(
+          text.inputEl,
+          mapError,
+          valid,
+          "Enter an http://127.0.0.1, http://localhost, or http://[::1] URL without credentials."
+        );
+        return valid;
+      };
+      text.setPlaceholder(DEFAULT_SETTINGS.mapUrl).setValue(this.plugin.settings.mapUrl).onChange(async (value) => {
+        const trimmed = value.trim();
+        if (validate(value)) {
+          this.plugin.settings.mapUrl = trimmed;
+          await this.plugin.saveSettings();
+        }
+      });
+      validate(this.plugin.settings.mapUrl);
+    });
+    const timeoutSetting = new import_obsidian2.Setting(containerEl).setName("Automation timeout").setDesc("Seconds before a foreground audit is terminated. Range: 5\u2013300.");
+    const timeoutErrorId = `vc-control-timeout-error-${crypto.randomUUID()}`;
+    const timeoutError = timeoutSetting.descEl.createDiv({
+      cls: "vc-control-setting-error",
+      attr: { id: timeoutErrorId, role: "status", "aria-live": "polite" }
+    });
+    timeoutSetting.addText((text) => {
+      text.inputEl.setAttr("aria-describedby", timeoutErrorId);
+      const validate = (value) => {
+        const parsed = Number.parseInt(value, 10);
+        const valid = /^\d+$/.test(value.trim()) && Number.isFinite(parsed) && parsed >= 5 && parsed <= 300;
+        setFieldValidation(text.inputEl, timeoutError, valid, "Enter a whole number from 5 through 300.");
+        return valid ? parsed : null;
+      };
+      text.setValue(String(this.plugin.settings.scriptTimeoutSeconds)).onChange(async (value) => {
+        const parsed = validate(value);
+        if (parsed !== null) {
+          this.plugin.settings.scriptTimeoutSeconds = parsed;
+          await this.plugin.saveSettings();
+        }
+      });
+      validate(String(this.plugin.settings.scriptTimeoutSeconds));
+    });
+    containerEl.createEl("h3", { text: "Environment" });
+    containerEl.createEl("p", {
+      text: "Host-specific tool locations. Leave a field empty to use the compiled default shown as its placeholder. Only the Python interpreter is ever executed, and only with the fixed wrapper arguments."
+    });
+    const refreshHealth = (0, import_obsidian2.debounce)(() => void this.plugin.refreshViews(), 400, true);
+    for (const definition of ENVIRONMENT_SETTING_DEFINITIONS) {
+      new import_obsidian2.Setting(containerEl).setName(definition.name).setDesc(definition.description).addText((text) => {
+        text.inputEl.spellcheck = false;
+        text.setPlaceholder(DEFAULT_ENVIRONMENT_SETTINGS[definition.key]).setValue(this.plugin.settings[definition.key]).onChange(async (value) => {
+          this.plugin.settings[definition.key] = normalizeEnvironmentSetting(definition.key, value);
+          await this.plugin.saveSettings();
+          refreshHealth();
+        });
+      });
+    }
+  }
+};
+
+// src/transactions.ts
+var import_obsidian3 = require("obsidian");
+var TransactionBroker = class {
+  constructor(app, host) {
+    this.app = app;
+    this.host = host;
+  }
+  transactionInProgress = false;
+  async executeReviewedProposal(proposal) {
+    if (this.host.isUnloading()) throw new Error("The plugin is unloading; transaction execution is blocked.");
+    validateReviewedProposal(proposal);
+    if (this.transactionInProgress) throw new Error("Another reviewed transaction is already in progress.");
+    this.transactionInProgress = true;
+    const createdFiles = [];
+    const appends = [];
+    try {
+      if (this.host.hasExecuted(proposal.id)) {
+        throw new Error(`Proposal ${proposal.id} has already executed or attempted execution; create a new proposal to retry.`);
+      }
+      const plan = await Promise.all(proposal.operations.map(async (operation, index) => {
+        this.preflightParentFolders(operation.path);
+        const baseline = proposal.targetBaselines[index];
+        if (!baseline) throw new Error(`Reviewed target baseline is missing: ${operation.path}`);
+        const target = this.app.vault.getAbstractFileByPath(operation.path);
+        const targetKind = target instanceof import_obsidian3.TFile ? "file" : target instanceof import_obsidian3.TFolder ? "folder" : "missing";
+        const contents = target instanceof import_obsidian3.TFile ? await this.app.vault.read(target) : null;
+        const mtime = target instanceof import_obsidian3.TFile ? target.stat.mtime : null;
+        const size = target instanceof import_obsidian3.TFile ? target.stat.size : null;
+        if (!targetMatchesBaseline(baseline, targetKind, contents, mtime, size)) {
+          throw new Error(`Target changed after preview: ${operation.path}`);
+        }
+        return { operation, baseline, mode: resolveOperationMode(operation, baseline.kind) };
+      }));
+      await this.assertEvidenceSourcesUnchanged(proposal);
+      if (this.host.isUnloading()) throw new Error("The plugin unloaded after transaction preflight.");
+      for (const item of plan) {
+        if (this.host.isUnloading()) throw new Error("The plugin unloaded before all reviewed operations completed.");
+        await this.ensureParentFolders(item.operation.path);
+        if (this.host.isUnloading()) throw new Error("The plugin unloaded before the next reviewed operation.");
+        if (item.mode === "create") {
+          if (this.app.vault.getAbstractFileByPath(item.operation.path)) {
+            throw new Error(`Reviewed create target changed after preflight: ${item.operation.path}`);
+          }
+          const contents = item.operation.kind === "append" ? `${item.operation.initialContents ?? ""}${item.operation.contents}` : item.operation.contents;
+          await this.app.vault.create(item.operation.path, contents);
+          createdFiles.push({ path: item.operation.path, expected: contents });
+          continue;
+        }
+        const appendTarget = this.app.vault.getAbstractFileByPath(item.operation.path);
+        if (!(appendTarget instanceof import_obsidian3.TFile) || item.operation.kind !== "append") {
+          throw new Error(`Reviewed append target changed before execution: ${item.operation.path}`);
+        }
+        if (appendTarget.stat.mtime !== item.baseline.mtime || appendTarget.stat.size !== item.baseline.size) {
+          throw new Error(`Reviewed append metadata changed before execution: ${item.operation.path}`);
+        }
+        let before = null;
+        let expected = null;
+        let baselineMatched = false;
+        await this.app.vault.process(appendTarget, (current) => {
+          if (contentHash(current) !== item.baseline.contentHash) return current;
+          baselineMatched = true;
+          before = current;
+          expected = `${current}${item.operation.contents}`;
+          return expected;
+        });
+        if (!baselineMatched) {
+          throw new Error(`Reviewed append content changed before atomic write: ${item.operation.path}`);
+        }
+        if (before === null || expected === null) {
+          throw new Error(`Append baseline was not captured atomically: ${item.operation.path}`);
+        }
+        appends.push({ path: item.operation.path, before, expected });
+      }
+      if (this.host.isUnloading()) throw new Error("The plugin unloaded before the transaction receipt was recorded.");
+      await this.recordTransaction(proposal, true);
+      new import_obsidian3.Notice(`${proposal.title}: applied ${plan.length} reviewed operation(s).`, 7e3);
+    } catch (error) {
+      const rollbackErrors = await this.rollbackProposal(createdFiles, appends);
+      try {
+        await this.recordTransaction(proposal, false);
+      } catch (receiptError) {
+        rollbackErrors.push(
+          `transaction receipt could not be saved: ${receiptError instanceof Error ? receiptError.message : String(receiptError)}`
+        );
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      const detail = rollbackErrors.length > 0 ? ` Rollback attention: ${rollbackErrors.join("; ")}` : " Rollback completed.";
+      throw new Error(`${message}.${detail}`);
+    } finally {
+      this.transactionInProgress = false;
+      if (!this.host.isUnloading()) await this.host.refreshViews();
+    }
+  }
+  async assertEvidenceSourcesUnchanged(proposal) {
+    for (const baseline of proposal.evidenceBaselines ?? []) {
+      const source = this.app.vault.getAbstractFileByPath(baseline.path);
+      if (!(source instanceof import_obsidian3.TFile)) throw new Error(`Reviewed evidence source is no longer a file: ${baseline.path}`);
+      const contents = await this.app.vault.read(source);
+      if (!targetMatchesBaseline(baseline, "file", contents, source.stat.mtime, source.stat.size)) {
+        throw new Error(`Evidence source changed after preview: ${baseline.path}`);
+      }
+    }
+  }
+  preflightParentFolders(filePath) {
+    const segments = normalizeVaultPath(filePath).split("/").slice(0, -1);
+    let current = "";
+    for (const segment of segments) {
+      current = current ? `${current}/${segment}` : segment;
+      if (this.app.vault.getAbstractFileByPath(current) instanceof import_obsidian3.TFile) {
+        throw new Error(`A file blocks required folder: ${current}`);
+      }
+    }
+  }
+  async ensureParentFolders(filePath) {
+    const segments = normalizeVaultPath(filePath).split("/").slice(0, -1);
+    let current = "";
+    for (const segment of segments) {
+      current = current ? `${current}/${segment}` : segment;
+      const existing = this.app.vault.getAbstractFileByPath(current);
+      if (existing instanceof import_obsidian3.TFile) throw new Error(`A file blocks required folder: ${current}`);
+      if (existing instanceof import_obsidian3.TFolder) continue;
+      await this.app.vault.createFolder(current);
+    }
+  }
+  async rollbackProposal(createdFiles, appends) {
+    const errors = [];
+    for (const append of [...appends].reverse()) {
+      const file = this.fileAt(append.path);
+      if (!file) {
+        errors.push(`append target disappeared: ${append.path}`);
+        continue;
+      }
+      try {
+        let restored = false;
+        await this.app.vault.process(file, (current) => {
+          if (!contentMatchesExpected(current, append.expected)) return current;
+          restored = true;
+          return append.before;
+        });
+        if (!restored) {
+          errors.push(`append target changed after write; left intact: ${append.path}`);
+        }
+      } catch (error) {
+        errors.push(`${append.path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    for (const created of [...createdFiles].reverse()) {
+      const file = this.fileAt(created.path);
+      if (!file) continue;
+      try {
+        let unchanged = false;
+        await this.app.vault.process(file, (current) => {
+          unchanged = contentMatchesExpected(current, created.expected);
+          return current;
+        });
+        if (!unchanged) {
+          errors.push(`created target changed after write; left intact: ${created.path}`);
+          continue;
+        }
+        const verifiedMtime = file.stat.mtime;
+        const verifiedSize = file.stat.size;
+        const currentTarget = this.app.vault.getAbstractFileByPath(created.path);
+        if (currentTarget !== file || file.stat.mtime !== verifiedMtime || file.stat.size !== verifiedSize) {
+          errors.push(`created target identity changed before trash; left intact: ${created.path}`);
+          continue;
+        }
+        await this.app.fileManager.trashFile(file);
+      } catch (error) {
+        errors.push(`${created.path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return errors;
+  }
+  async recordTransaction(proposal, ok) {
+    await this.host.recordTransaction({
+      id: proposal.id,
+      title: proposal.title,
+      ok,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+      operationCount: proposal.operations.length,
+      summary: proposal.summary
+    });
+  }
+  fileAt(path) {
+    const candidate = this.app.vault.getAbstractFileByPath(path);
+    return candidate instanceof import_obsidian3.TFile ? candidate : null;
+  }
+};
+
+// src/view.ts
+var import_obsidian4 = require("obsidian");
+
+// src/capabilities.ts
+var INTERFACE_CAPABILITIES = [
+  {
+    id: "workflow-authority",
+    capability: "Campaign workflow and reviewed creation",
+    owner: "Veiled Chicago Control Plane",
+    boundary: "Sole mutation authority; note content cannot add actions.",
+    builtIn: true
+  },
+  {
+    id: "context-toolbar",
+    capability: "Contextual note controls",
+    owner: "Note Toolbar",
+    boundary: "Fixed command and file launchers only; no script items.",
+    pluginIds: ["note-toolbar"]
+  },
+  {
+    id: "body-search",
+    capability: "Local full-text retrieval",
+    owner: "Omnisearch",
+    boundary: "Read-only local index; optional HTTP server is outside this plugin.",
+    pluginIds: ["omnisearch"],
+    commandIds: ["omnisearch:show-modal"]
+  },
+  {
+    id: "filename-navigation",
+    capability: "Filename navigation and saved routes",
+    owner: "Obsidian Quick Switcher, Bookmarks, and Workspaces",
+    boundary: "Native navigation only; no workflow writes.",
+    commandIds: ["switcher:open", "bookmarks:open", "workspaces:open-modal"]
+  },
+  {
+    id: "structured-indexes",
+    capability: "Structured indexes",
+    owner: "Obsidian Bases and Dataview",
+    boundary: "Bases-first for new indexes; no bulk query migration.",
+    pluginIds: ["dataview"]
+  },
+  {
+    id: "world-maps",
+    capability: "World maps and local map application",
+    owner: "Leaflet and Obsidian Web Viewer",
+    boundary: "Existing map corpus plus fixed, validated Web Viewer routes; no inferred geography or arbitrary URLs.",
+    pluginIds: ["obsidian-leaflet-plugin"],
+    builtIn: true
+  },
+  {
+    id: "tabletop-runtime",
+    capability: "Tabletop runtime",
+    owner: "Dice Roller, Fantasy Statblocks, Initiative Tracker, and D&D UI Toolkit",
+    boundary: "Retained until contract-equivalent first-party migrations exist.",
+    pluginIds: ["obsidian-dice-roller", "obsidian-5e-statblocks", "initiative-tracker", "dnd-ui-toolkit"]
+  },
+  {
+    id: "managed-interactions",
+    capability: "Managed note interactions",
+    owner: "Meta Bind and Templater",
+    boundary: "Retained for existing reviewed bindings; not a second creation authority.",
+    pluginIds: ["obsidian-meta-bind-plugin", "templater-obsidian"]
+  },
+  {
+    id: "local-operations",
+    capability: "Local operations bridge",
+    owner: "Lean Terminal and Local REST API",
+    boundary: "Local, explicit adapters; credentials and listeners remain externally managed.",
+    pluginIds: ["lean-terminal", "obsidian-local-rest-api"]
+  },
+  {
+    id: "presentation-policy",
+    capability: "Presentation and view-mode policy",
+    owner: "Style Settings and Force View Mode",
+    boundary: "Presentation only; never an audience or access-control boundary.",
+    pluginIds: ["obsidian-style-settings", "obsidian-view-mode-by-frontmatter"]
+  }
+];
+function capabilityRuntimeStatus(definition, probe) {
+  const checks = [
+    ...definition.builtIn ? [{ id: "built-in", available: true }] : [],
+    ...(definition.pluginIds ?? []).map((id) => ({ id, available: probe.pluginEnabled(id) })),
+    ...(definition.commandIds ?? []).map((id) => ({ id, available: probe.commandAvailable(id) }))
+  ];
+  const available = checks.filter((check) => check.available).length;
+  const missing = checks.filter((check) => !check.available).map((check) => check.id);
+  const required = checks.length;
+  const state = available === required ? "available" : available === 0 ? "unavailable" : "partial";
+  return { state, available, required, missing };
 }
-function isTransactionRecord(value) {
-  const record = asRecord(value);
-  return typeof record.id === "string" && typeof record.title === "string" && typeof record.ok === "boolean" && isCanonicalIsoTimestamp(record.timestamp) && typeof record.operationCount === "number" && Number.isInteger(record.operationCount) && record.operationCount >= 0 && typeof record.summary === "string";
-}
-function isContextProfileId(value) {
-  return typeof value === "string" && CONTEXT_PROFILES.some((profile) => profile.id === value);
-}
-function stringValue(values, id) {
-  const value = values[id];
-  return typeof value === "string" ? value : "";
-}
-function isEventStatus(value) {
-  return value === "confirmed" || value === "contested" || value === "unknown";
-}
-function isAudience(value) {
-  return value === "dm" || value === "players" || value === "both";
-}
+
+// src/view.ts
+var VIEW_TYPE = "veiled-chicago-control-plane";
 function isEditableEventTarget(target) {
   if (!(target instanceof Element)) return false;
   return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
@@ -3250,82 +3286,7 @@ function successfulActionReceipt(action) {
       return { label: "OPENED", announcement: "opened" };
   }
 }
-var ConfirmActionModal = class extends import_obsidian3.Modal {
-  constructor(app, message, onConfirm, onDismiss) {
-    super(app);
-    this.message = message;
-    this.onConfirm = onConfirm;
-    this.onDismiss = onDismiss;
-  }
-  confirmed = false;
-  onOpen() {
-    this.modalEl.addClass("vc-control-confirm-modal");
-    const titleId = `vcg-confirm-title-${crypto.randomUUID()}`;
-    const descriptionId = `vcg-confirm-description-${crypto.randomUUID()}`;
-    this.titleEl.id = titleId;
-    this.titleEl.setText("Confirm local action");
-    this.contentEl.createEl("p", { text: this.message, attr: { id: descriptionId } });
-    this.modalEl.setAttr("aria-labelledby", titleId);
-    this.modalEl.setAttr("aria-describedby", descriptionId);
-    this.contentEl.createEl("p", {
-      cls: "vc-control-confirm-note",
-      text: "Only the named allowlisted action will run. No note content can supply a shell command."
-    });
-    const footer = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
-    const cancel = footer.createEl("button", { text: "Cancel" });
-    cancel.type = "button";
-    cancel.addEventListener("click", () => this.close());
-    const confirm = footer.createEl("button", { cls: "mod-cta", text: "Run action" });
-    confirm.type = "button";
-    confirm.addEventListener("click", () => {
-      this.confirmed = true;
-      this.close();
-      this.onConfirm();
-    });
-    window.setTimeout(() => confirm.focus(), 0);
-  }
-  onClose() {
-    this.onDismiss(this.confirmed);
-    this.contentEl.empty();
-  }
-};
-var SessionRoomSuggestModal = class extends import_obsidian3.FuzzySuggestModal {
-  constructor(app, choices, onChoose, onDismiss) {
-    super(app);
-    this.choices = choices;
-    this.onChoose = onChoose;
-    this.onDismiss = onDismiss;
-    this.setPlaceholder("Select an existing session folder\u2026");
-    this.setInstructions([
-      { command: "\u2191\u2193", purpose: "navigate" },
-      { command: "\u21B5", purpose: "select existing folder" },
-      { command: "esc", purpose: "close" }
-    ]);
-  }
-  onOpen() {
-    super.onOpen();
-    this.modalEl.addClass("vc-control-session-room-modal");
-    this.inputEl.setAttr("aria-label", "Select an existing direct-child session folder");
-  }
-  getItems() {
-    return [...this.choices];
-  }
-  getItemText(choice) {
-    return `${choice.displayName} ${choice.roomPath}`;
-  }
-  renderSuggestion({ item: choice }, element) {
-    element.createEl("strong", { text: choice.displayName });
-    element.createEl("small", { text: choice.roomPath });
-  }
-  onChooseItem(choice) {
-    this.onChoose(choice);
-  }
-  onClose() {
-    super.onClose();
-    this.onDismiss();
-  }
-};
-var ControlPlaneView = class extends import_obsidian3.ItemView {
+var ControlPlaneView = class extends import_obsidian4.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -3441,9 +3402,9 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     commandTrigger.dataset.vcFocus = "command-search";
     const commandIcon = commandTrigger.createSpan();
     commandIcon.setAttr("aria-hidden", "true");
-    (0, import_obsidian3.setIcon)(commandIcon, "search");
+    (0, import_obsidian4.setIcon)(commandIcon, "search");
     commandTrigger.createSpan({ text: "Search actions" });
-    commandTrigger.createEl("kbd", { text: import_obsidian3.Platform.isMacOS ? "\u2318 K" : "Ctrl K" });
+    commandTrigger.createEl("kbd", { text: import_obsidian4.Platform.isMacOS ? "\u2318 K" : "Ctrl K" });
     commandTrigger.addEventListener("click", () => this.openCommandSearch(commandTrigger));
     const grid = shell.createDiv({ cls: "vc-control-shell-grid" });
     this.renderRouteNavigation(grid, route.id);
@@ -3463,7 +3424,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     this.contextTrigger.setAttr("aria-controls", `vc-control-context-${this.instanceId}`);
     const contextIcon = this.contextTrigger.createSpan();
     contextIcon.setAttr("aria-hidden", "true");
-    (0, import_obsidian3.setIcon)(contextIcon, "panel-right-open");
+    (0, import_obsidian4.setIcon)(contextIcon, "panel-right-open");
     this.contextTrigger.addEventListener("click", () => this.openContext());
     this.renderRoute(main, route.id, live);
     this.renderContext(grid, live);
@@ -3506,7 +3467,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
       if (route.id === activeRoute) button.setAttr("aria-current", "page");
       const icon = button.createSpan({ cls: "vc-control-route-nav-icon" });
       icon.setAttr("aria-hidden", "true");
-      (0, import_obsidian3.setIcon)(icon, route.icon);
+      (0, import_obsidian4.setIcon)(icon, route.icon);
       button.createSpan({ cls: "vc-control-route-nav-label", text: route.label });
       button.createSpan({
         cls: "vc-control-route-count",
@@ -3529,7 +3490,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
       if (route.id === activeRoute) button.setAttr("aria-current", "page");
       const icon = button.createSpan();
       icon.setAttr("aria-hidden", "true");
-      (0, import_obsidian3.setIcon)(icon, route.icon);
+      (0, import_obsidian4.setIcon)(icon, route.icon);
       button.createSpan({ text: route.mobileLabel });
       button.addEventListener("click", () => void this.navigate(route.id));
     }
@@ -3543,7 +3504,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     if (activeRoute === "tools" || activeRoute === "system") more.setAttr("aria-current", "page");
     const moreIcon = more.createSpan();
     moreIcon.setAttr("aria-hidden", "true");
-    (0, import_obsidian3.setIcon)(moreIcon, "ellipsis");
+    (0, import_obsidian4.setIcon)(moreIcon, "ellipsis");
     more.createSpan({ text: "More" });
     more.addEventListener("click", () => this.setMoreOpen(!this.moreOpen, false));
     const panel = nav.createDiv({
@@ -3627,7 +3588,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     close.setAttr("aria-label", "Close observed context");
     const closeIcon = close.createSpan();
     closeIcon.setAttr("aria-hidden", "true");
-    (0, import_obsidian3.setIcon)(closeIcon, "x");
+    (0, import_obsidian4.setIcon)(closeIcon, "x");
     close.addEventListener("click", () => this.closeContext(true));
     const truth = aside.createEl("section", { cls: "vc-control-context-section" });
     truth.createEl("h3", { text: "Live truth" });
@@ -3830,7 +3791,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     favorite.setAttr("aria-pressed", String(selected));
     const icon = favorite.createSpan();
     icon.setAttr("aria-hidden", "true");
-    (0, import_obsidian3.setIcon)(icon, "star");
+    (0, import_obsidian4.setIcon)(icon, "star");
     favorite.addEventListener("click", () => void this.plugin.toggleFavoriteAction(action.id));
   }
   renderFavorites(container) {
@@ -4115,144 +4076,437 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     }
   }
 };
-var ControlPlaneSettingTab = class extends import_obsidian3.PluginSettingTab {
-  constructor(app, plugin) {
-    super(app, plugin);
-    this.plugin = plugin;
+
+// src/workflow-ui.ts
+var import_obsidian5 = require("obsidian");
+var WorkflowFormModal = class extends import_obsidian5.Modal {
+  constructor(app, heading, description, fields, submitLabel, onSubmit, onDismiss = () => void 0) {
+    super(app);
+    this.heading = heading;
+    this.description = description;
+    this.fields = fields;
+    this.submitLabel = submitLabel;
+    this.onSubmit = onSubmit;
+    this.onDismiss = onDismiss;
+    for (const field of fields) this.values[field.id] = field.value ?? (field.type === "toggle" ? false : "");
   }
-  display() {
-    const { containerEl } = this;
-    containerEl.empty();
-    containerEl.addClass("vc-control-settings");
-    containerEl.createEl("h2", { text: "Veiled Chicago Control Plane" });
-    containerEl.createEl("p", {
-      text: "The plugin never executes commands supplied by notes. Markdown control blocks can reference only compiled action IDs."
+  values = {};
+  controls = /* @__PURE__ */ new Map();
+  submitting = false;
+  errorEl = null;
+  errorId = "";
+  submitButton = null;
+  onOpen() {
+    this.modalEl.addClass("vc-control-workflow-modal");
+    const titleId = `vcg-workflow-title-${crypto.randomUUID()}`;
+    const descriptionId = `vcg-workflow-description-${crypto.randomUUID()}`;
+    const errorId = `vcg-workflow-error-${crypto.randomUUID()}`;
+    this.errorId = errorId;
+    this.titleEl.id = titleId;
+    this.titleEl.setText(this.heading);
+    this.contentEl.createEl("p", { cls: "vc-control-workflow-intro", text: this.description, attr: { id: descriptionId } });
+    this.modalEl.setAttr("aria-labelledby", titleId);
+    this.modalEl.setAttr("aria-describedby", `${descriptionId} ${errorId}`);
+    this.errorEl = this.contentEl.createEl("p", {
+      cls: "vc-control-workflow-error",
+      attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
     });
-    new import_obsidian3.Setting(containerEl).setName("Automatic workflow profiles").setDesc("Apply existing vcg-dashboard/session/dossier/data/map/handout classes by path and frontmatter without rewriting notes.").addToggle(
-      (toggle) => toggle.setValue(this.plugin.settings.autoProfiles).onChange(async (value) => {
-        this.plugin.settings.autoProfiles = value;
-        await this.plugin.saveSettings();
-        this.plugin.applyProfilesToAllLeaves();
-      })
-    );
-    new import_obsidian3.Setting(containerEl).setName("Startup surface").setDesc("Open or reuse one Control Plane tab when Obsidian's layout is ready, or leave the saved layout unchanged.").addDropdown(
-      (dropdown) => dropdown.addOption("control-plane", "Control Plane").addOption("none", "Saved layout only").setValue(this.plugin.settings.startupSurface).onChange(async (value) => {
-        this.plugin.settings.startupSurface = normalizeStartupSurface(value);
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian3.Setting(containerEl).setName("Active AI context profile").setDesc("Retrieval policy contract only. Every profile remains read-only toward canonical owners.").addDropdown((dropdown) => {
-      for (const profile of CONTEXT_PROFILES) dropdown.addOption(profile.id, profile.title);
-      dropdown.setValue(this.plugin.settings.activeContextProfile).onChange(async (value) => {
-        if (!isContextProfileId(value)) return;
-        await this.plugin.setActiveContextProfile(value);
-      });
-    });
-    const activeSession = this.plugin.activeSession();
-    const hasStoredSession = Boolean(
-      this.plugin.settings.activeSessionRoom || this.plugin.settings.activeSessionName
-    );
-    new import_obsidian3.Setting(containerEl).setName("Explicit active session room").setDesc(
-      activeSession ? `${activeSession.displayName}: ${activeSession.roomPath}` : hasStoredSession ? "Stored selection is unavailable or no longer an existing direct-child session folder. Select another room or clear it." : "Not selected. The plugin will not infer a room from filenames or next_session."
-    ).addButton(
-      (button) => button.setButtonText("Select").onClick(() => void this.plugin.executeAction("set-active-session-room", "command"))
-    ).addButton(
-      (button) => button.setButtonText("Clear").setDisabled(!hasStoredSession).onClick(async () => {
-        this.plugin.settings.activeSessionRoom = null;
-        this.plugin.settings.activeSessionName = null;
-        await this.plugin.saveSettings();
-        this.display();
-        await this.plugin.refreshViews();
-      })
-    );
-    new import_obsidian3.Setting(containerEl).setName("Open notes in new tabs").setDesc("Keep the control plane visible while opening campaign surfaces.").addToggle(
-      (toggle) => toggle.setValue(this.plugin.settings.openNotesInNewTab).onChange(async (value) => {
-        this.plugin.settings.openNotesInNewTab = value;
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian3.Setting(containerEl).setName("Enable local automation").setDesc("Allow the desktop app to call the audited Python wrapper with exact action IDs. Navigation remains available when disabled.").addToggle(
-      (toggle) => toggle.setValue(this.plugin.settings.automationEnabled).onChange(async (value) => {
-        this.plugin.settings.automationEnabled = value;
-        await this.plugin.saveSettings();
-        await this.plugin.refreshViews();
-      })
-    );
-    new import_obsidian3.Setting(containerEl).setName("Confirm process actions").setDesc("Require an in-app confirmation before starting or stopping the local map server.").addToggle(
-      (toggle) => toggle.setValue(this.plugin.settings.confirmScriptActions).onChange(async (value) => {
-        this.plugin.settings.confirmScriptActions = value;
-        await this.plugin.saveSettings();
-      })
-    );
-    const mapSetting = new import_obsidian3.Setting(containerEl).setName("Local map URL").setDesc("Loopback HTTP URL opened only in Obsidian's core Web Viewer.");
-    const mapErrorId = `vc-control-map-url-error-${crypto.randomUUID()}`;
-    const mapError = mapSetting.descEl.createDiv({
-      cls: "vc-control-setting-error",
-      attr: { id: mapErrorId, role: "status", "aria-live": "polite" }
-    });
-    mapSetting.addText((text) => {
-      text.inputEl.setAttr("aria-describedby", mapErrorId);
-      const validate = (value) => {
-        const trimmed = value.trim();
-        const valid = Boolean(trimmed && isSafeMapUrl(trimmed));
-        setFieldValidation(
-          text.inputEl,
-          mapError,
-          valid,
-          "Enter an http://127.0.0.1, http://localhost, or http://[::1] URL without credentials."
-        );
-        return valid;
-      };
-      text.setPlaceholder(DEFAULT_SETTINGS.mapUrl).setValue(this.plugin.settings.mapUrl).onChange(async (value) => {
-        const trimmed = value.trim();
-        if (validate(value)) {
-          this.plugin.settings.mapUrl = trimmed;
-          await this.plugin.saveSettings();
+    for (const field of this.fields) {
+      const setting = new import_obsidian5.Setting(this.contentEl).setName(`${field.label}${field.required ? " *" : ""}`);
+      if (field.description) setting.setDesc(field.description);
+      const fieldId = `vcg-field-${field.id}-${crypto.randomUUID()}`;
+      const labelId = `${fieldId}-label`;
+      setting.nameEl.id = labelId;
+      const describeControl = (control) => {
+        control.id = fieldId;
+        this.controls.set(field.id, control);
+        control.setAttr("aria-labelledby", labelId);
+        if (field.required) control.setAttr("aria-required", "true");
+        if (field.description) {
+          const descriptionElement = setting.descEl;
+          descriptionElement.id = `${fieldId}-description`;
+          control.setAttr("aria-describedby", descriptionElement.id);
         }
-      });
-      validate(this.plugin.settings.mapUrl);
-    });
-    const timeoutSetting = new import_obsidian3.Setting(containerEl).setName("Automation timeout").setDesc("Seconds before a foreground audit is terminated. Range: 5\u2013300.");
-    const timeoutErrorId = `vc-control-timeout-error-${crypto.randomUUID()}`;
-    const timeoutError = timeoutSetting.descEl.createDiv({
-      cls: "vc-control-setting-error",
-      attr: { id: timeoutErrorId, role: "status", "aria-live": "polite" }
-    });
-    timeoutSetting.addText((text) => {
-      text.inputEl.setAttr("aria-describedby", timeoutErrorId);
-      const validate = (value) => {
-        const parsed = Number.parseInt(value, 10);
-        const valid = /^\d+$/.test(value.trim()) && Number.isFinite(parsed) && parsed >= 5 && parsed <= 300;
-        setFieldValidation(text.inputEl, timeoutError, valid, "Enter a whole number from 5 through 300.");
-        return valid ? parsed : null;
       };
-      text.setValue(String(this.plugin.settings.scriptTimeoutSeconds)).onChange(async (value) => {
-        const parsed = validate(value);
-        if (parsed !== null) {
-          this.plugin.settings.scriptTimeoutSeconds = parsed;
-          await this.plugin.saveSettings();
-        }
-      });
-      validate(String(this.plugin.settings.scriptTimeoutSeconds));
-    });
-    containerEl.createEl("h3", { text: "Environment" });
-    containerEl.createEl("p", {
-      text: "Host-specific tool locations. Leave a field empty to use the compiled default shown as its placeholder. Only the Python interpreter is ever executed, and only with the fixed wrapper arguments."
-    });
-    const refreshHealth = (0, import_obsidian3.debounce)(() => void this.plugin.refreshViews(), 400, true);
-    for (const definition of ENVIRONMENT_SETTING_DEFINITIONS) {
-      new import_obsidian3.Setting(containerEl).setName(definition.name).setDesc(definition.description).addText((text) => {
-        text.inputEl.spellcheck = false;
-        text.setPlaceholder(DEFAULT_ENVIRONMENT_SETTINGS[definition.key]).setValue(this.plugin.settings[definition.key]).onChange(async (value) => {
-          this.plugin.settings[definition.key] = normalizeEnvironmentSetting(definition.key, value);
-          await this.plugin.saveSettings();
-          refreshHealth();
+      if (field.type === "text") {
+        setting.addText((component) => {
+          describeControl(component.inputEl);
+          component.setValue(String(this.values[field.id] ?? ""));
+          if (field.placeholder) component.setPlaceholder(field.placeholder);
+          component.onChange((value) => {
+            this.updateValue(field, value);
+          });
         });
+      } else if (field.type === "textarea") {
+        setting.addTextArea((component) => {
+          describeControl(component.inputEl);
+          component.setValue(String(this.values[field.id] ?? ""));
+          if (field.placeholder) component.setPlaceholder(field.placeholder);
+          component.onChange((value) => {
+            this.updateValue(field, value);
+          });
+        });
+      } else if (field.type === "select") {
+        setting.addDropdown((component) => {
+          describeControl(component.selectEl);
+          component.addOptions({ ...field.options });
+          component.setValue(String(this.values[field.id] ?? ""));
+          component.onChange((value) => {
+            this.updateValue(field, value);
+          });
+        });
+      } else {
+        setting.addToggle((component) => {
+          describeControl(component.toggleEl);
+          component.setValue(Boolean(this.values[field.id])).onChange((value) => {
+            this.updateValue(field, value);
+          });
+        });
+      }
+    }
+    const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
+    const cancel = actions.createEl("button", { text: "Cancel" });
+    cancel.type = "button";
+    cancel.addEventListener("click", () => this.close());
+    this.submitButton = actions.createEl("button", { cls: "mod-cta", text: this.submitLabel });
+    this.submitButton.type = "button";
+    this.submitButton.addEventListener("click", () => void this.submit());
+    window.setTimeout(() => this.modalEl.querySelector("input, textarea, select")?.focus(), 0);
+  }
+  onClose() {
+    this.onDismiss();
+    this.controls.clear();
+    this.errorEl = null;
+    this.errorId = "";
+    this.submitButton = null;
+    this.contentEl.empty();
+  }
+  async submit() {
+    if (this.submitting) return;
+    const missing = this.fields.filter((field) => this.isMissing(field));
+    if (missing.length > 0) {
+      const message = `Required: ${missing.map((field) => field.label).join(", ")}.`;
+      for (const field of missing) this.markInvalid(field.id);
+      this.showError(message);
+      this.controls.get(missing[0]?.id ?? "")?.focus();
+      new import_obsidian5.Notice(message);
+      return;
+    }
+    this.submitting = true;
+    if (this.submitButton) this.submitButton.disabled = true;
+    try {
+      await this.onSubmit({ ...this.values });
+      this.close();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.showError(message);
+      new import_obsidian5.Notice(`Control Plane: ${message}`, 1e4);
+    } finally {
+      this.submitting = false;
+      if (this.submitButton) this.submitButton.disabled = false;
+    }
+  }
+  showError(message) {
+    if (!this.errorEl) return;
+    this.errorEl.removeAttribute("hidden");
+    this.errorEl.setText(message);
+  }
+  updateValue(field, value) {
+    this.values[field.id] = value;
+    if (!this.isMissing(field)) this.clearInvalid(field.id);
+  }
+  isMissing(field) {
+    if (!field.required) return false;
+    const value = this.values[field.id];
+    return typeof value === "boolean" ? !value : typeof value !== "string" || !value.trim();
+  }
+  markInvalid(fieldId) {
+    const control = this.controls.get(fieldId);
+    if (!control) return;
+    control.setAttr("aria-invalid", "true");
+    const descriptions = new Set((control.getAttr("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
+    descriptions.add(this.errorId);
+    control.setAttr("aria-describedby", [...descriptions].join(" "));
+  }
+  clearInvalid(fieldId) {
+    const control = this.controls.get(fieldId);
+    if (!control || control.getAttr("aria-invalid") !== "true") return;
+    control.removeAttribute("aria-invalid");
+    const descriptions = (control.getAttr("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== this.errorId);
+    if (descriptions.length > 0) control.setAttr("aria-describedby", descriptions.join(" "));
+    else control.removeAttribute("aria-describedby");
+    const remaining = this.fields.filter((field) => this.controls.get(field.id)?.getAttr("aria-invalid") === "true");
+    if (remaining.length > 0) {
+      this.showError(`Required: ${remaining.map((field) => field.label).join(", ")}.`);
+      return;
+    }
+    this.errorEl?.setAttr("hidden", "");
+    this.errorEl?.setText("");
+  }
+};
+var ProposalReviewModal = class extends import_obsidian5.Modal {
+  constructor(app, proposal, onExecute, onDismiss = () => void 0) {
+    super(app);
+    this.proposal = proposal;
+    this.onExecute = onExecute;
+    this.onDismiss = onDismiss;
+  }
+  submitted = false;
+  closed = false;
+  previewSnapshot = "";
+  errorEl = null;
+  baselineElements = /* @__PURE__ */ new Map();
+  evidenceBaselineElements = /* @__PURE__ */ new Map();
+  onOpen() {
+    this.closed = false;
+    validateProposal(this.proposal);
+    this.modalEl.addClass("vc-control-proposal-modal");
+    const titleId = `vcg-proposal-title-${crypto.randomUUID()}`;
+    const descriptionId = `vcg-proposal-description-${crypto.randomUUID()}`;
+    const errorId = `vcg-proposal-error-${crypto.randomUUID()}`;
+    this.titleEl.id = titleId;
+    this.titleEl.setText(`Review: ${this.proposal.title}`);
+    const policy = this.contentEl.createDiv({ cls: "vc-control-proposal-policy" });
+    policy.id = descriptionId;
+    this.modalEl.setAttr("aria-labelledby", titleId);
+    this.modalEl.setAttr("aria-describedby", `${descriptionId} ${errorId}`);
+    policy.createEl("strong", { text: "PROPOSE \u2192 HUMAN REVIEW \u2192 EXECUTE" });
+    policy.createEl("p", { text: this.proposal.summary });
+    policy.createEl("p", {
+      text: this.proposal.canonImpact === "candidate-only" ? "This creates or appends candidates only. It does not promote canon." : "This operation does not change canonical owners."
+    });
+    this.errorEl = this.contentEl.createEl("p", {
+      cls: "vc-control-workflow-error",
+      attr: { id: errorId, role: "alert", "aria-live": "assertive", hidden: "" }
+    });
+    const evidenceSources = this.proposal.evidenceSources ?? [];
+    if (evidenceSources.length > 0) {
+      const evidence = this.contentEl.createEl("section", { cls: "vc-control-proposal-evidence" });
+      evidence.createEl("h3", { text: "Evidence read set" });
+      evidence.createEl("p", {
+        text: "Each source must remain the same existing file from review through execution."
       });
+      const evidenceList = evidence.createEl("ul");
+      for (const source of evidenceSources) {
+        const item = evidenceList.createEl("li");
+        item.createEl("code", { text: source.path });
+        const baseline = item.createEl("p", {
+          text: `Expected SHA-256 ${source.contentHash.slice(0, 16)}\u2026; capturing file baseline\u2026`
+        });
+        this.evidenceBaselineElements.set(source.path, baseline);
+      }
+    }
+    const list = this.contentEl.createEl("ol", { cls: "vc-control-proposal-list" });
+    for (const operation of this.proposal.operations) {
+      const item = list.createEl("li");
+      const details = item.createEl("details");
+      const summary = details.createEl("summary");
+      summary.createEl("code", { text: operation.kind.toUpperCase() });
+      summary.createSpan({ text: operation.path });
+      const target = this.app.vault.getAbstractFileByPath(operation.path);
+      const observed = target instanceof import_obsidian5.TFile ? "existing file" : target instanceof import_obsidian5.TFolder ? "folder (blocked)" : "missing";
+      details.createEl("p", { text: `Precondition: ${operationTargetPrecondition(operation)}` });
+      const baseline = details.createEl("p", { text: `Reviewed baseline: capturing ${observed}\u2026` });
+      this.baselineElements.set(operation.path, baseline);
+      if (operation.kind === "append" && operation.initialContents !== void 0) {
+        details.createEl("h4", { text: "Initializer used only if the target is missing" });
+        details.createEl("pre", { text: operation.initialContents });
+      }
+      details.createEl("h4", { text: operation.kind === "create" ? "New file" : "Append" });
+      details.createEl("pre", { text: operation.contents });
+    }
+    const actions = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
+    const cancel = actions.createEl("button", { text: "Cancel" });
+    cancel.type = "button";
+    cancel.addEventListener("click", () => this.close());
+    const execute = actions.createEl("button", { cls: "mod-cta", text: "Execute reviewed proposal" });
+    execute.type = "button";
+    execute.disabled = true;
+    execute.setAttr("aria-busy", "true");
+    execute.setAttr("aria-describedby", errorId);
+    execute.addEventListener("click", () => void this.execute(execute));
+    window.setTimeout(() => cancel.focus(), 0);
+    void this.captureBaselines(execute);
+  }
+  onClose() {
+    this.closed = true;
+    this.onDismiss();
+    this.errorEl = null;
+    this.baselineElements.clear();
+    this.evidenceBaselineElements.clear();
+    this.contentEl.empty();
+  }
+  async execute(button) {
+    if (this.submitted) return;
+    this.submitted = true;
+    button.disabled = true;
+    try {
+      if (!this.previewSnapshot) throw new Error("Reviewed target baselines are not ready.");
+      const reviewed = JSON.parse(this.previewSnapshot);
+      validateReviewedProposal(reviewed);
+      await this.onExecute(reviewed);
+      this.close();
+    } catch (error) {
+      this.submitted = false;
+      button.disabled = false;
+      const message = error instanceof Error ? error.message : String(error);
+      this.errorEl?.removeAttribute("hidden");
+      this.errorEl?.setText(message);
+      new import_obsidian5.Notice(`Control Plane transaction failed: ${message}`, 12e3);
+    }
+  }
+  async captureBaselines(button) {
+    try {
+      const capture = async (path) => {
+        const target = this.app.vault.getAbstractFileByPath(path);
+        if (target instanceof import_obsidian5.TFolder) return buildTargetBaseline(path, "folder", null, null, null);
+        if (!(target instanceof import_obsidian5.TFile)) return buildTargetBaseline(path, "missing", null, null, null);
+        const contents = await this.app.vault.read(target);
+        return buildTargetBaseline(path, "file", contents, target.stat.mtime, target.stat.size);
+      };
+      const [targetBaselines, evidenceBaselines] = await Promise.all([
+        Promise.all(this.proposal.operations.map((operation) => capture(operation.path))),
+        Promise.all((this.proposal.evidenceSources ?? []).map((source) => capture(source.path)))
+      ]);
+      const reviewed = { ...this.proposal, targetBaselines, evidenceBaselines };
+      validateReviewedProposal(reviewed);
+      if (this.closed) return;
+      for (const baseline of targetBaselines) {
+        const element = this.baselineElements.get(baseline.path);
+        if (!element) continue;
+        const summary = baseline.kind === "file" ? `file \xB7 SHA-256 ${baseline.contentHash?.slice(0, 16)}\u2026 \xB7 ${baseline.size} bytes \xB7 mtime ${new Date(
+          baseline.mtime ?? 0
+        ).toISOString()}` : baseline.kind;
+        element.setText(`Reviewed baseline: ${summary}.`);
+      }
+      for (const baseline of evidenceBaselines) {
+        const element = this.evidenceBaselineElements.get(baseline.path);
+        if (!element) continue;
+        element.setText(
+          `Reviewed evidence: file \xB7 SHA-256 ${baseline.contentHash?.slice(0, 16)}\u2026 \xB7 ${baseline.size} bytes \xB7 mtime ${new Date(
+            baseline.mtime ?? 0
+          ).toISOString()}.`
+        );
+      }
+      this.previewSnapshot = JSON.stringify(reviewed);
+      button.disabled = false;
+      button.setAttr("aria-busy", "false");
+    } catch (error) {
+      if (this.closed) return;
+      const message = error instanceof Error ? error.message : String(error);
+      this.errorEl?.removeAttribute("hidden");
+      this.errorEl?.setText(`Target or evidence baseline capture failed: ${message}`);
+      button.disabled = true;
+      button.setAttr("aria-busy", "false");
     }
   }
 };
-var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
+
+// src/main.ts
+var CURRENT_STATE_PATH = VAULT_PATHS.currentState;
+var CURRENT_LEADS_PATH = VAULT_PATHS.currentLeads;
+var APPROVED_AUDIO_EXTENSIONS = /* @__PURE__ */ new Set(["aac", "flac", "m4a", "mp3", "ogg", "wav", "webm"]);
+function wikilinkTarget(value) {
+  if (typeof value !== "string") return null;
+  const match = value.match(/\[\[([^|\]#]+)(?:#[^|\]]*)?(?:\|[^\]]*)?\]\]/);
+  return match?.[1]?.trim() || null;
+}
+function wikilinkLabel(value) {
+  if (typeof value !== "string") return null;
+  const match = value.match(/\[\[[^\]]+\|([^\]]+)\]\]/);
+  if (match?.[1]) return match[1].trim();
+  return wikilinkTarget(value)?.split("/").pop() ?? null;
+}
+function normalizeDeployment(value) {
+  if (typeof value !== "string" || !value.trim()) return "UNDECLARED";
+  return value.trim().replace(/[-_]+/g, " ").toUpperCase();
+}
+function stringValue(values, id) {
+  const value = values[id];
+  return typeof value === "string" ? value : "";
+}
+function isEventStatus(value) {
+  return value === "confirmed" || value === "contested" || value === "unknown";
+}
+function isAudience(value) {
+  return value === "dm" || value === "players" || value === "both";
+}
+var ConfirmActionModal = class extends import_obsidian6.Modal {
+  constructor(app, message, onConfirm, onDismiss) {
+    super(app);
+    this.message = message;
+    this.onConfirm = onConfirm;
+    this.onDismiss = onDismiss;
+  }
+  confirmed = false;
+  onOpen() {
+    this.modalEl.addClass("vc-control-confirm-modal");
+    const titleId = `vcg-confirm-title-${crypto.randomUUID()}`;
+    const descriptionId = `vcg-confirm-description-${crypto.randomUUID()}`;
+    this.titleEl.id = titleId;
+    this.titleEl.setText("Confirm local action");
+    this.contentEl.createEl("p", { text: this.message, attr: { id: descriptionId } });
+    this.modalEl.setAttr("aria-labelledby", titleId);
+    this.modalEl.setAttr("aria-describedby", descriptionId);
+    this.contentEl.createEl("p", {
+      cls: "vc-control-confirm-note",
+      text: "Only the named allowlisted action will run. No note content can supply a shell command."
+    });
+    const footer = this.contentEl.createDiv({ cls: "vc-control-confirm-actions" });
+    const cancel = footer.createEl("button", { text: "Cancel" });
+    cancel.type = "button";
+    cancel.addEventListener("click", () => this.close());
+    const confirm = footer.createEl("button", { cls: "mod-cta", text: "Run action" });
+    confirm.type = "button";
+    confirm.addEventListener("click", () => {
+      this.confirmed = true;
+      this.close();
+      this.onConfirm();
+    });
+    window.setTimeout(() => confirm.focus(), 0);
+  }
+  onClose() {
+    this.onDismiss(this.confirmed);
+    this.contentEl.empty();
+  }
+};
+var SessionRoomSuggestModal = class extends import_obsidian6.FuzzySuggestModal {
+  constructor(app, choices, onChoose, onDismiss) {
+    super(app);
+    this.choices = choices;
+    this.onChoose = onChoose;
+    this.onDismiss = onDismiss;
+    this.setPlaceholder("Select an existing session folder\u2026");
+    this.setInstructions([
+      { command: "\u2191\u2193", purpose: "navigate" },
+      { command: "\u21B5", purpose: "select existing folder" },
+      { command: "esc", purpose: "close" }
+    ]);
+  }
+  onOpen() {
+    super.onOpen();
+    this.modalEl.addClass("vc-control-session-room-modal");
+    this.inputEl.setAttr("aria-label", "Select an existing direct-child session folder");
+  }
+  getItems() {
+    return [...this.choices];
+  }
+  getItemText(choice) {
+    return `${choice.displayName} ${choice.roomPath}`;
+  }
+  renderSuggestion({ item: choice }, element) {
+    element.createEl("strong", { text: choice.displayName });
+    element.createEl("small", { text: choice.roomPath });
+  }
+  onChooseItem(choice) {
+    this.onChoose(choice);
+  }
+  onClose() {
+    super.onClose();
+    this.onDismiss();
+  }
+};
+var VeiledChicagoControlPlane = class extends import_obsidian6.Plugin {
   settings = { ...DEFAULT_SETTINGS };
   runningActions = /* @__PURE__ */ new Set();
   profileAssignments = /* @__PURE__ */ new Map();
@@ -4271,7 +4525,12 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   activationPromise = null;
   webViewerController = null;
   entityIndex = null;
-  transactionInProgress = false;
+  transactions = new TransactionBroker(this.app, {
+    isUnloading: () => this.unloading,
+    hasExecuted: (proposalId) => this.settings.proposalReplayIds.includes(proposalId),
+    recordTransaction: (record) => this.recordTransaction(record),
+    refreshViews: () => this.refreshViews()
+  });
   refreshTimer = null;
   statusButton = null;
   unloading = false;
@@ -4496,7 +4755,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       getAvailability: (action) => this.getAvailability(action),
       onChoose: (action) => void this.executeAction(action.id, "view"),
       onUnavailable: (action, reason) => {
-        new import_obsidian3.Notice(reason, 7e3);
+        new import_obsidian6.Notice(reason, 7e3);
         void this.tryRecordRecentAction(action.id, false);
         announce(`${action.title} is unavailable. ${reason}`);
       },
@@ -4518,7 +4777,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     if (!ACTION_BY_ID.has(actionId)) return;
     const selected = this.settings.favoriteActionIds.includes(actionId);
     if (!selected && this.settings.favoriteActionIds.length >= 12) {
-      new import_obsidian3.Notice("Favorites are limited to 12 compiled actions.", 6e3);
+      new import_obsidian6.Notice("Favorites are limited to 12 compiled actions.", 6e3);
       this.announceToViews("Favorites remain unchanged; the 12-action limit is reached.");
       return;
     }
@@ -4541,13 +4800,13 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   async openEntityPath(path) {
     if (!deriveEntityType(path)) {
-      new import_obsidian3.Notice("Entity navigation blocked a path outside the compiled roots.", 7e3);
+      new import_obsidian6.Notice("Entity navigation blocked a path outside the compiled roots.", 7e3);
       return;
     }
     try {
       await this.openFile(this.fileAt(path));
     } catch (error) {
-      new import_obsidian3.Notice(error instanceof Error ? error.message : String(error), 7e3);
+      new import_obsidian6.Notice(error instanceof Error ? error.message : String(error), 7e3);
     }
   }
   invalidateEntityIndex() {
@@ -4618,7 +4877,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     if (availability.reason) button.setAttribute("title", availability.reason);
     const icon = button.createSpan({ cls: "vc-control-action-icon" });
     icon.setAttr("aria-hidden", "true");
-    (0, import_obsidian3.setIcon)(icon, running ? "loader-circle" : action.icon);
+    (0, import_obsidian6.setIcon)(icon, running ? "loader-circle" : action.icon);
     const copy = button.createSpan({ cls: "vc-control-action-copy" });
     copy.createSpan({ cls: "vc-control-action-title", text: action.title, attr: { id: titleId } });
     copy.createSpan({
@@ -4685,7 +4944,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       return;
     }
     try {
-      await import_obsidian3.MarkdownRenderer.render(this.app, safeMarkdown, body, sourcePath, this);
+      await import_obsidian6.MarkdownRenderer.render(this.app, safeMarkdown, body, sourcePath, this);
     } catch (error) {
       body.empty();
       const alert = body.createEl("div", { cls: "vc-control-block-error", attr: { role: "alert" } });
@@ -4695,7 +4954,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   getAvailability(action) {
     if (this.runningActions.has(action.id)) return { available: false, reason: "Action is already running." };
-    if (action.desktopOnly && !import_obsidian3.Platform.isDesktopApp) return { available: false, reason: "Desktop Obsidian is required." };
+    if (action.desktopOnly && !import_obsidian6.Platform.isDesktopApp) return { available: false, reason: "Desktop Obsidian is required." };
     switch (action.kind) {
       case "note":
         return this.fileAt(action.target ?? "") ? { available: true } : { available: false, reason: `Missing note: ${action.target ?? "unknown"}` };
@@ -4714,10 +4973,10 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         return this.activeSession() ? { available: true } : { available: false, reason: "Select an explicit active session room first." };
       case "script":
         if (!this.settings.automationEnabled) return { available: false, reason: "Local automation is disabled in plugin settings." };
-        if (!import_obsidian3.Platform.isMacOS) {
+        if (!import_obsidian6.Platform.isMacOS) {
           return { available: false, reason: "The reviewed automation wrapper currently requires macOS/POSIX process tools." };
         }
-        if (!(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) {
+        if (!(this.app.vault.adapter instanceof import_obsidian6.FileSystemAdapter)) {
           return { available: false, reason: "The vault has no local filesystem adapter." };
         }
         return this.fileAt(VAULT_PATHS.controlWrapper) ? { available: true } : { available: false, reason: `Missing ${VAULT_PATHS.controlWrapper}.` };
@@ -4728,19 +4987,19 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   async executeAction(actionId, source) {
     const action = ACTION_BY_ID.get(actionId);
     if (!action) {
-      new import_obsidian3.Notice(`Veiled Chicago Control Plane: unknown action '${actionId || "(empty)"}'.`);
+      new import_obsidian6.Notice(`Veiled Chicago Control Plane: unknown action '${actionId || "(empty)"}'.`);
       return;
     }
     const sourceBlock = this.sourceBlockReason(action, source);
     if (sourceBlock) {
-      new import_obsidian3.Notice(sourceBlock);
+      new import_obsidian6.Notice(sourceBlock);
       await this.tryRecordRecentAction(action.id, false);
       this.announceToViews(`${action.title} was blocked by action-source policy.`);
       return;
     }
     const availability = this.getAvailability(action);
     if (!availability.available) {
-      new import_obsidian3.Notice(availability.reason ?? `${action.title} is unavailable.`);
+      new import_obsidian6.Notice(availability.reason ?? `${action.title} is unavailable.`);
       await this.tryRecordRecentAction(action.id, false);
       this.announceToViews(`${action.title} is unavailable. ${availability.reason ?? ""}`.trim());
       return;
@@ -4754,13 +5013,13 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           if (this.unloading) return;
           const currentSourceBlock = this.sourceBlockReason(action, source);
           if (currentSourceBlock) {
-            new import_obsidian3.Notice(currentSourceBlock);
+            new import_obsidian6.Notice(currentSourceBlock);
             void this.tryRecordRecentAction(action.id, false);
             return;
           }
           const currentAvailability = this.getAvailability(action);
           if (!currentAvailability.available) {
-            new import_obsidian3.Notice(currentAvailability.reason ?? `${action.title} is unavailable.`);
+            new import_obsidian6.Notice(currentAvailability.reason ?? `${action.title} is unavailable.`);
             void this.tryRecordRecentAction(action.id, false);
             return;
           }
@@ -4795,7 +5054,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     try {
       await this.recordRecentAction(actionId, success);
     } catch (error) {
-      new import_obsidian3.Notice(
+      new import_obsidian6.Notice(
         `Activity receipt could not be saved: ${error instanceof Error ? error.message : String(error)}`,
         1e4
       );
@@ -4815,7 +5074,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   reportActionError(title, error) {
     const message = error instanceof Error ? error.message : String(error);
-    new import_obsidian3.Notice(`${title}: ${message}`, 12e3);
+    new import_obsidian6.Notice(`${title}: ${message}`, 12e3);
     this.announceToViews(`${title} failed. ${message}`);
   }
   async performAction(action) {
@@ -4855,7 +5114,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     this.app.workspace.iterateAllLeaves((leaf2) => {
       if (existing) return;
       const view = leaf2.view;
-      if (view instanceof import_obsidian3.FileView && view.file?.path === file.path) existing = leaf2;
+      if (view instanceof import_obsidian6.FileView && view.file?.path === file.path) existing = leaf2;
     });
     if (existing) {
       await this.app.workspace.revealLeaf(existing);
@@ -4916,55 +5175,15 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     return { file: null, available: { available: false, reason: `Unknown dynamic target: ${target}` } };
   }
   getHealthChecks() {
-    const active = this.activeSession();
-    const checks = [
-      {
-        label: "Active session registry",
-        state: active ? "pass" : "attention",
-        detail: active ? `${active.displayName} \xB7 ${active.roomPath}` : "Not selected; filename inference remains disabled."
-      },
-      {
-        label: "AI mutation policy",
-        state: "info",
-        detail: "Plugin mutations are proposal-only; external AI/provider enforcement is not verified."
-      },
-      {
-        label: "Context profile",
-        state: "info",
-        detail: `${this.settings.activeContextProfile}; guarded configuration, not provider-enforced.`
-      },
-      {
-        label: "Ollama contract",
-        state: "info",
-        detail: "Expected at 127.0.0.1:11434; this plugin performs no background network probe."
-      },
-      {
-        label: "Automation wrapper",
-        state: this.fileAt(VAULT_PATHS.controlWrapper) ? "pass" : "attention",
-        detail: this.fileAt(VAULT_PATHS.controlWrapper) ? "Fixed-action wrapper present." : `${VAULT_PATHS.controlWrapper} is missing.`
-      },
-      {
-        label: "Python interpreter",
-        state: "info",
-        detail: isAbsoluteToolPath(this.settings.pythonPath) ? `Wrapper launches ${this.settings.pythonPath}.` : `Wrapper launches ${this.settings.pythonPath} as resolved from the desktop app's PATH; set an absolute path in Settings \u2192 Environment to pin it.`
-      }
-    ];
-    for (const { key, label } of ENVIRONMENT_TOOL_CHECKS) {
-      const path = this.settings[key];
-      const present = (0, import_node_fs.existsSync)(path);
-      checks.push({
-        label,
-        state: present ? "pass" : "attention",
-        detail: present ? `Available at ${path}.` : `Not found at configured path ${path}.`
-      });
-    }
-    const whisperModelPath = expandHomePath(this.settings.whisperModelPath, process.env.HOME);
-    checks.push({
-      label: "Whisper model",
-      state: (0, import_node_fs.existsSync)(whisperModelPath) ? "pass" : "attention",
-      detail: "Transcription remains receipt-only until a separate reviewed runner is enabled."
+    return buildHealthChecks({
+      activeSession: this.activeSession(),
+      activeContextProfile: this.settings.activeContextProfile,
+      wrapperPath: VAULT_PATHS.controlWrapper,
+      wrapperPresent: this.fileAt(VAULT_PATHS.controlWrapper) !== null,
+      environment: this.settings,
+      homeDirectory: process.env.HOME,
+      pathExists: import_node_fs.existsSync
     });
-    return checks;
   }
   activeSession() {
     if (!this.settings.activeSessionRoom || !this.settings.activeSessionName) return null;
@@ -4972,7 +5191,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       const roomPath = normalizeSessionRoomPath(this.settings.activeSessionRoom);
       const displayName = normalizeSessionDisplayName(roomPath, this.settings.activeSessionName);
       const folder = this.app.vault.getAbstractFileByPath(roomPath);
-      if (!(folder instanceof import_obsidian3.TFolder) || folder.name !== displayName) return null;
+      if (!(folder instanceof import_obsidian6.TFolder) || folder.name !== displayName) return null;
       return { roomPath, displayName };
     } catch {
       return null;
@@ -5005,7 +5224,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         this.openTranscriptionRequest();
         return;
       default:
-        new import_obsidian3.Notice(`Unknown workflow action: ${id}`);
+        new import_obsidian6.Notice(`Unknown workflow action: ${id}`);
     }
   }
   openManagedNoteWizard() {
@@ -5073,12 +5292,12 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   openSessionRoomSelector() {
     const root = this.app.vault.getAbstractFileByPath(VAULT_PATHS.sessionsRoot);
-    if (!(root instanceof import_obsidian3.TFolder)) {
-      new import_obsidian3.Notice(`Sessions root is unavailable: ${VAULT_PATHS.sessionsRoot}`, 7e3);
+    if (!(root instanceof import_obsidian6.TFolder)) {
+      new import_obsidian6.Notice(`Sessions root is unavailable: ${VAULT_PATHS.sessionsRoot}`, 7e3);
       return;
     }
     const choices = root.children.flatMap((child) => {
-      if (!(child instanceof import_obsidian3.TFolder)) return [];
+      if (!(child instanceof import_obsidian6.TFolder)) return [];
       try {
         const roomPath = normalizeSessionRoomPath(child.path);
         return [{ roomPath, displayName: normalizeSessionDisplayName(roomPath, child.name) }];
@@ -5087,7 +5306,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       }
     }).sort((left, right) => left.displayName.localeCompare(right.displayName, "en-US", { numeric: true }));
     if (choices.length === 0) {
-      new import_obsidian3.Notice(`No selectable direct-child folders exist below ${VAULT_PATHS.sessionsRoot}.`, 7e3);
+      new import_obsidian6.Notice(`No selectable direct-child folders exist below ${VAULT_PATHS.sessionsRoot}.`, 7e3);
       return;
     }
     let modal;
@@ -5104,7 +5323,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   async selectExistingSessionRoom(choice) {
     const folder = this.app.vault.getAbstractFileByPath(choice.roomPath);
-    if (!(folder instanceof import_obsidian3.TFolder)) throw new Error("The selected session folder no longer exists.");
+    if (!(folder instanceof import_obsidian6.TFolder)) throw new Error("The selected session folder no longer exists.");
     const roomPath = normalizeSessionRoomPath(folder.path);
     const displayName = normalizeSessionDisplayName(roomPath, folder.name);
     if (roomPath !== choice.roomPath || displayName !== choice.displayName) {
@@ -5114,7 +5333,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     this.settings.activeSessionName = displayName;
     await this.saveSettings();
     await this.refreshViews();
-    new import_obsidian3.Notice(`Active session room selected: ${displayName}. No canon or next-session field changed.`, 7e3);
+    new import_obsidian6.Notice(`Active session room selected: ${displayName}. No canon or next-session field changed.`, 7e3);
   }
   proposeSessionScaffold() {
     const active = this.requireActiveSession();
@@ -5126,11 +5345,11 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     });
     const operations = proposal.operations.filter((operation) => {
       const existing = this.app.vault.getAbstractFileByPath(operation.path);
-      if (existing instanceof import_obsidian3.TFolder) throw new Error(`A folder blocks scaffold file: ${operation.path}`);
-      return !(existing instanceof import_obsidian3.TFile);
+      if (existing instanceof import_obsidian6.TFolder) throw new Error(`A folder blocks scaffold file: ${operation.path}`);
+      return !(existing instanceof import_obsidian6.TFile);
     });
     if (operations.length === 0) {
-      new import_obsidian3.Notice(`${active.displayName} already contains every scaffold file; nothing was proposed.`, 7e3);
+      new import_obsidian6.Notice(`${active.displayName} already contains every scaffold file; nothing was proposed.`, 7e3);
       return;
     }
     this.reviewProposal({
@@ -5257,7 +5476,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     const active = this.requireActiveSession();
     const audioFiles = this.app.vault.getFiles().filter((file) => APPROVED_AUDIO_EXTENSIONS.has(file.extension.toLowerCase())).sort((left, right) => left.path.localeCompare(right.path));
     if (audioFiles.length === 0) {
-      new import_obsidian3.Notice("No approved audio file exists in the vault. Nothing was selected or executed.", 8e3);
+      new import_obsidian6.Notice("No approved audio file exists in the vault. Nothing was selected or executed.", 8e3);
       return;
     }
     const options = Object.fromEntries(audioFiles.map((file) => [file.path, file.path]));
@@ -5295,7 +5514,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     modal = new ProposalReviewModal(
       this.app,
       proposal,
-      (reviewed) => this.executeReviewedProposal(reviewed),
+      (reviewed) => this.transactions.executeReviewedProposal(reviewed),
       () => this.pendingProposalModals.delete(modal)
     );
     this.pendingProposalModals.add(modal);
@@ -5321,187 +5540,14 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   today() {
     return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   }
-  async executeReviewedProposal(proposal) {
-    if (this.unloading) throw new Error("The plugin is unloading; transaction execution is blocked.");
-    validateReviewedProposal(proposal);
-    if (this.transactionInProgress) throw new Error("Another reviewed transaction is already in progress.");
-    this.transactionInProgress = true;
-    const createdFiles = [];
-    const appends = [];
-    try {
-      if (this.settings.proposalReplayIds.includes(proposal.id)) {
-        throw new Error(`Proposal ${proposal.id} has already executed or attempted execution; create a new proposal to retry.`);
-      }
-      const plan = await Promise.all(proposal.operations.map(async (operation, index) => {
-        this.preflightParentFolders(operation.path);
-        const baseline = proposal.targetBaselines[index];
-        if (!baseline) throw new Error(`Reviewed target baseline is missing: ${operation.path}`);
-        const target = this.app.vault.getAbstractFileByPath(operation.path);
-        const targetKind = target instanceof import_obsidian3.TFile ? "file" : target instanceof import_obsidian3.TFolder ? "folder" : "missing";
-        const contents = target instanceof import_obsidian3.TFile ? await this.app.vault.read(target) : null;
-        const mtime = target instanceof import_obsidian3.TFile ? target.stat.mtime : null;
-        const size = target instanceof import_obsidian3.TFile ? target.stat.size : null;
-        if (!targetMatchesBaseline(baseline, targetKind, contents, mtime, size)) {
-          throw new Error(`Target changed after preview: ${operation.path}`);
-        }
-        return { operation, baseline, mode: resolveOperationMode(operation, baseline.kind) };
-      }));
-      await this.assertEvidenceSourcesUnchanged(proposal);
-      if (this.unloading) throw new Error("The plugin unloaded after transaction preflight.");
-      for (const item of plan) {
-        if (this.unloading) throw new Error("The plugin unloaded before all reviewed operations completed.");
-        await this.ensureParentFolders(item.operation.path);
-        if (this.unloading) throw new Error("The plugin unloaded before the next reviewed operation.");
-        if (item.mode === "create") {
-          if (this.app.vault.getAbstractFileByPath(item.operation.path)) {
-            throw new Error(`Reviewed create target changed after preflight: ${item.operation.path}`);
-          }
-          const contents = item.operation.kind === "append" ? `${item.operation.initialContents ?? ""}${item.operation.contents}` : item.operation.contents;
-          await this.app.vault.create(item.operation.path, contents);
-          createdFiles.push({ path: item.operation.path, expected: contents });
-          continue;
-        }
-        const appendTarget = this.app.vault.getAbstractFileByPath(item.operation.path);
-        if (!(appendTarget instanceof import_obsidian3.TFile) || item.operation.kind !== "append") {
-          throw new Error(`Reviewed append target changed before execution: ${item.operation.path}`);
-        }
-        if (appendTarget.stat.mtime !== item.baseline.mtime || appendTarget.stat.size !== item.baseline.size) {
-          throw new Error(`Reviewed append metadata changed before execution: ${item.operation.path}`);
-        }
-        let before = null;
-        let expected = null;
-        let baselineMatched = false;
-        await this.app.vault.process(appendTarget, (current) => {
-          if (contentHash(current) !== item.baseline.contentHash) return current;
-          baselineMatched = true;
-          before = current;
-          expected = `${current}${item.operation.contents}`;
-          return expected;
-        });
-        if (!baselineMatched) {
-          throw new Error(`Reviewed append content changed before atomic write: ${item.operation.path}`);
-        }
-        if (before === null || expected === null) {
-          throw new Error(`Append baseline was not captured atomically: ${item.operation.path}`);
-        }
-        appends.push({ path: item.operation.path, before, expected });
-      }
-      if (this.unloading) throw new Error("The plugin unloaded before the transaction receipt was recorded.");
-      await this.recordTransaction(proposal, true);
-      new import_obsidian3.Notice(`${proposal.title}: applied ${plan.length} reviewed operation(s).`, 7e3);
-    } catch (error) {
-      const rollbackErrors = await this.rollbackProposal(createdFiles, appends);
-      try {
-        await this.recordTransaction(proposal, false);
-      } catch (receiptError) {
-        rollbackErrors.push(
-          `transaction receipt could not be saved: ${receiptError instanceof Error ? receiptError.message : String(receiptError)}`
-        );
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      const detail = rollbackErrors.length > 0 ? ` Rollback attention: ${rollbackErrors.join("; ")}` : " Rollback completed.";
-      throw new Error(`${message}.${detail}`);
-    } finally {
-      this.transactionInProgress = false;
-      if (!this.unloading) await this.refreshViews();
-    }
-  }
-  async assertEvidenceSourcesUnchanged(proposal) {
-    for (const baseline of proposal.evidenceBaselines ?? []) {
-      const source = this.app.vault.getAbstractFileByPath(baseline.path);
-      if (!(source instanceof import_obsidian3.TFile)) throw new Error(`Reviewed evidence source is no longer a file: ${baseline.path}`);
-      const contents = await this.app.vault.read(source);
-      if (!targetMatchesBaseline(baseline, "file", contents, source.stat.mtime, source.stat.size)) {
-        throw new Error(`Evidence source changed after preview: ${baseline.path}`);
-      }
-    }
-  }
-  preflightParentFolders(filePath) {
-    const segments = normalizeVaultPath(filePath).split("/").slice(0, -1);
-    let current = "";
-    for (const segment of segments) {
-      current = current ? `${current}/${segment}` : segment;
-      if (this.app.vault.getAbstractFileByPath(current) instanceof import_obsidian3.TFile) {
-        throw new Error(`A file blocks required folder: ${current}`);
-      }
-    }
-  }
-  async ensureParentFolders(filePath) {
-    const segments = normalizeVaultPath(filePath).split("/").slice(0, -1);
-    let current = "";
-    for (const segment of segments) {
-      current = current ? `${current}/${segment}` : segment;
-      const existing = this.app.vault.getAbstractFileByPath(current);
-      if (existing instanceof import_obsidian3.TFile) throw new Error(`A file blocks required folder: ${current}`);
-      if (existing instanceof import_obsidian3.TFolder) continue;
-      await this.app.vault.createFolder(current);
-    }
-  }
-  async rollbackProposal(createdFiles, appends) {
-    const errors = [];
-    for (const append of [...appends].reverse()) {
-      const file = this.fileAt(append.path);
-      if (!file) {
-        errors.push(`append target disappeared: ${append.path}`);
-        continue;
-      }
-      try {
-        let restored = false;
-        await this.app.vault.process(file, (current) => {
-          if (!contentMatchesExpected(current, append.expected)) return current;
-          restored = true;
-          return append.before;
-        });
-        if (!restored) {
-          errors.push(`append target changed after write; left intact: ${append.path}`);
-        }
-      } catch (error) {
-        errors.push(`${append.path}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    for (const created of [...createdFiles].reverse()) {
-      const file = this.fileAt(created.path);
-      if (!file) continue;
-      try {
-        let unchanged = false;
-        await this.app.vault.process(file, (current) => {
-          unchanged = contentMatchesExpected(current, created.expected);
-          return current;
-        });
-        if (!unchanged) {
-          errors.push(`created target changed after write; left intact: ${created.path}`);
-          continue;
-        }
-        const verifiedMtime = file.stat.mtime;
-        const verifiedSize = file.stat.size;
-        const currentTarget = this.app.vault.getAbstractFileByPath(created.path);
-        if (currentTarget !== file || file.stat.mtime !== verifiedMtime || file.stat.size !== verifiedSize) {
-          errors.push(`created target identity changed before trash; left intact: ${created.path}`);
-          continue;
-        }
-        await this.app.fileManager.trashFile(file);
-      } catch (error) {
-        errors.push(`${created.path}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    return errors;
-  }
-  async recordTransaction(proposal, ok) {
-    const record = {
-      id: proposal.id,
-      title: proposal.title,
-      ok,
-      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-      operationCount: proposal.operations.length,
-      summary: proposal.summary
-    };
+  async recordTransaction(record) {
     this.settings.recentTransactions = [
       record,
-      ...this.settings.recentTransactions.filter((candidate) => candidate.id !== proposal.id)
+      ...this.settings.recentTransactions.filter((candidate) => candidate.id !== record.id)
     ].slice(0, 12);
     this.settings.proposalReplayIds = [
-      proposal.id,
-      ...this.settings.proposalReplayIds.filter((candidate) => candidate !== proposal.id)
+      record.id,
+      ...this.settings.proposalReplayIds.filter((candidate) => candidate !== record.id)
     ].slice(0, 256);
     await this.saveSettings();
   }
@@ -5526,7 +5572,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       };
       this.settings.recentRuns = [record, ...this.settings.recentRuns.filter((run) => run.actionId !== action.id)].slice(0, 8);
       await this.saveSettings();
-      new import_obsidian3.Notice(`${action.title}: ${payload.ok ? "PASS" : "attention required"}.`, payload.ok ? 4e3 : 1e4);
+      new import_obsidian6.Notice(`${action.title}: ${payload.ok ? "PASS" : "attention required"}.`, payload.ok ? 4e3 : 1e4);
     } catch (error) {
       if (this.unloading) return;
       const message = error instanceof Error ? error.message : String(error);
@@ -5542,7 +5588,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         ...this.settings.recentRuns.filter((run) => run.actionId !== action.id)
       ].slice(0, 8);
       await this.saveSettings();
-      new import_obsidian3.Notice(`${action.title} failed: ${message}`, 12e3);
+      new import_obsidian6.Notice(`${action.title} failed: ${message}`, 12e3);
     } finally {
       this.runningActions.delete(action.id);
       if (!this.unloading) await this.refreshViews();
@@ -5550,7 +5596,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   invokeControlWrapper(scriptId) {
     const adapter = this.app.vault.adapter;
-    if (!(adapter instanceof import_obsidian3.FileSystemAdapter)) return Promise.reject(new Error("Local filesystem access is unavailable."));
+    if (!(adapter instanceof import_obsidian6.FileSystemAdapter)) return Promise.reject(new Error("Local filesystem access is unavailable."));
     const root = adapter.getBasePath();
     const scriptPath = `${root}/${VAULT_PATHS.controlWrapper}`;
     return new Promise((resolve, reject) => {
@@ -5600,7 +5646,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     this.clearManagedProfiles();
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const view = leaf.view;
-      if (!(view instanceof import_obsidian3.MarkdownView) || !view.file) continue;
+      if (!(view instanceof import_obsidian6.MarkdownView) || !view.file) continue;
       const frontmatter2 = asRecord(this.app.metadataCache.getFileCache(view.file)?.frontmatter);
       const profiles = this.settings.autoProfiles ? profilesForPath(view.file.path, frontmatter2) : [];
       for (const element of view.containerEl.querySelectorAll(".markdown-preview-view, .markdown-source-view")) {
@@ -5736,7 +5782,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   redactLocalOutput(value) {
     const adapter = this.app.vault.adapter;
-    if (!(adapter instanceof import_obsidian3.FileSystemAdapter)) return value;
+    if (!(adapter instanceof import_obsidian6.FileSystemAdapter)) return value;
     const root = adapter.getBasePath();
     const variants = /* @__PURE__ */ new Set([root, root.replaceAll("\\", "/"), root.replaceAll("/", "\\")]);
     let redacted = value;
@@ -5758,7 +5804,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   }
   fileAt(path) {
     const candidate = this.app.vault.getAbstractFileByPath(path);
-    return candidate instanceof import_obsidian3.TFile ? candidate : null;
+    return candidate instanceof import_obsidian6.TFile ? candidate : null;
   }
   commandManager() {
     const manager = this.app.commands;

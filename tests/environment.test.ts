@@ -70,11 +70,16 @@ for (const check of ENVIRONMENT_TOOL_CHECKS) assert.ok(definedKeys.includes(chec
 
 // The plugin must consume the settings instead of compiled literals.
 const mainSource = readFileSync("src/main.ts", "utf8");
-assert.doesNotMatch(mainSource, /\/opt\/homebrew/, "tool paths must come from environment settings");
-assert.doesNotMatch(mainSource, /openwhispr/, "the whisper model path must come from environment settings");
+const healthSource = readFileSync("src/health.ts", "utf8");
+for (const [file, source] of [["src/main.ts", mainSource], ["src/health.ts", healthSource]] as const) {
+  assert.doesNotMatch(source, /\/opt\/homebrew/, `${file}: tool paths must come from environment settings`);
+  assert.doesNotMatch(source, /openwhispr/, `${file}: the whisper model path must come from environment settings`);
+}
 assert.doesNotMatch(mainSource, /execFile\(\s*"python3"/, "the wrapper interpreter must come from environment settings");
 assert.match(mainSource, /execFile\(\s*this\.settings\.pythonPath,/);
 assert.match(mainSource, /normalizeEnvironmentSettings\(saved\)/);
-assert.match(mainSource, /ENVIRONMENT_SETTING_DEFINITIONS/);
+assert.match(mainSource, /environment: this\.settings,/);
+assert.match(healthSource, /ENVIRONMENT_TOOL_CHECKS/);
+assert.match(readFileSync("src/settings-tab.ts", "utf8"), /ENVIRONMENT_SETTING_DEFINITIONS/);
 
 console.log("environment-tests PASS compiled defaults, per-key fallback, home expansion, and settings wiring");

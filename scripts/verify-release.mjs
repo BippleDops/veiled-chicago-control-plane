@@ -58,11 +58,17 @@ for (const file of [
   "src/actions.ts",
   "src/command-search.ts",
   "src/entity-navigator.ts",
+  "src/environment.ts",
+  "src/health.ts",
   "src/main.ts",
   "src/navigation.ts",
   "src/operating.ts",
   "src/paths.ts",
+  "src/settings.ts",
+  "src/settings-tab.ts",
+  "src/transactions.ts",
   "src/ui-contract.ts",
+  "src/view.ts",
   "src/capabilities.ts",
   "src/web-viewer.ts"
 ]) {
@@ -170,10 +176,21 @@ const stylesSource = readFileSync("styles.css", "utf8");
 const uiContractSource = readFileSync("src/ui-contract.ts", "utf8");
 const capabilitiesSource = readFileSync("src/capabilities.ts", "utf8");
 const webViewerSource = readFileSync("src/web-viewer.ts", "utf8");
-if (mainSource.includes("findLatestPlayedFallback")) errors.push("src/main.ts retains forbidden latest-played filename inference");
-if (!mainSource.includes("transactionInProgress")) errors.push("src/main.ts is missing the transaction mutex");
-if (!mainSource.includes("targetMatchesBaseline") || !mainSource.includes("contentHash(current)")) {
-  errors.push("src/main.ts is missing preview-baseline preflight or atomic append verification");
+const settingsSource = readFileSync("src/settings.ts", "utf8");
+const transactionsSource = readFileSync("src/transactions.ts", "utf8");
+const viewSource = readFileSync("src/view.ts", "utf8");
+for (const [file, contents] of [["src/main.ts", mainSource], ["src/view.ts", viewSource]]) {
+  if (contents.includes("findLatestPlayedFallback")) errors.push(`${file} retains forbidden latest-played filename inference`);
+}
+if (!transactionsSource.includes("transactionInProgress")) errors.push("src/transactions.ts is missing the transaction mutex");
+if (!transactionsSource.includes("targetMatchesBaseline") || !transactionsSource.includes("contentHash(current)")) {
+  errors.push("src/transactions.ts is missing preview-baseline preflight or atomic append verification");
+}
+if (
+  !mainSource.includes("new TransactionBroker(this.app, {") ||
+  !mainSource.includes("this.transactions.executeReviewedProposal(reviewed)")
+) {
+  errors.push("src/main.ts does not route reviewed proposals through the transaction broker");
 }
 if (!mainSource.includes("pendingWorkflowModals") || !mainSource.includes("pendingProposalModals")) {
   errors.push("src/main.ts does not track all workflow and proposal modals");
@@ -267,20 +284,22 @@ for (const webViewerAction of ["open-veiled-map", "open-5etools", "open-kobold-c
   }
 }
 if (
-  !mainSource.includes('startupSurface: StartupSurface') ||
+  !settingsSource.includes('startupSurface: StartupSurface') ||
   !mainSource.includes('normalizeStartupSurface(saved.startupSurface)') ||
   !mainSource.includes('this.activationPromise')
 ) {
-  errors.push("src/main.ts is missing startup-surface normalization or singleton activation");
+  errors.push("plugin sources are missing startup-surface normalization or singleton activation");
 }
 if (
-  !mainSource.includes('setAttribute("role", "status")') ||
-  !mainSource.includes('escapeSurface(this.contextOpen, this.moreOpen)') ||
-  !mainSource.includes('ENTITY_SEARCH_DEBOUNCE_MS') ||
+  !viewSource.includes('setAttribute("role", "status")') ||
+  !viewSource.includes('escapeSurface(this.contextOpen, this.moreOpen)') ||
+  !viewSource.includes('ENTITY_SEARCH_DEBOUNCE_MS') ||
+  !viewSource.includes('aria-labelledby') ||
+  !viewSource.includes('aria-describedby') ||
   !mainSource.includes('aria-labelledby') ||
   !mainSource.includes('aria-describedby')
 ) {
-  errors.push("src/main.ts is missing 1.3 live-region, disclosure, or entity-search accessibility contracts");
+  errors.push("plugin sources are missing 1.3 live-region, disclosure, or entity-search accessibility contracts");
 }
 if (
   !mainSource.includes('registerMarkdownCodeBlockProcessor("ad-statblock"') ||
@@ -295,7 +314,7 @@ for (const retiredCompatSelector of ['data-type^="custom-frames-"', 'data-type="
     errors.push(`styles.css owns third-party chrome that belongs in vcg-compat.css: ${retiredCompatSelector}`);
   }
 }
-if (!mainSource.includes("INTERFACE_CAPABILITIES") || !capabilitiesSource.includes("omnisearch:show-modal")) {
+if (!viewSource.includes("INTERFACE_CAPABILITIES") || !capabilitiesSource.includes("omnisearch:show-modal")) {
   errors.push("1.3 sources are missing the fixed local capability registry");
 }
 if (

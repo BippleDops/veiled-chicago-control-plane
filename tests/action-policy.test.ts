@@ -78,10 +78,11 @@ assert.match(mainSource, /class SessionRoomSuggestModal extends FuzzySuggestModa
 assert.match(mainSource, /root\.children/);
 assert.match(mainSource, /folder instanceof TFolder/);
 assert.match(mainSource, /sourceBlockReason\(action, source\)/);
-assert.match(mainSource, /const activeSession = this\.plugin\.activeSession\(\)/);
-assert.match(mainSource, /Stored selection is unavailable or no longer an existing direct-child session folder/);
+const settingsTabSource = readFileSync("src/settings-tab.ts", "utf8");
+assert.match(settingsTabSource, /const activeSession = this\.plugin\.activeSession\(\)/);
+assert.match(settingsTabSource, /Stored selection is unavailable or no longer an existing direct-child session folder/);
 assert.doesNotMatch(
-  mainSource,
+  settingsTabSource,
   /\.setDesc\(\s*this\.plugin\.settings\.activeSessionRoom\s*\?/,
   "settings must not present an unvalidated stored room as active"
 );
