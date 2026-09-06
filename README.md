@@ -41,7 +41,7 @@ Reload Obsidian, enable the plugin under **Community plugins**, and open the con
 - Analyzes six world-state entity classes into deterministic reviewed change sets and generates a machine-readable rollback manifest before any approved batch write.
 - Keeps AI disabled by default, bounds and cites context, returns `insufficient evidence` for unsupported questions, and redacts excluded source identifiers from player-safe context metadata.
 - Defines six guarded AI context configurations. They constrain this plugin's surfaces but do not claim provider-side retrieval enforcement.
-- Renders bounded, allowlisted `vcg-control` Markdown blocks under a typed navigation-only source policy; note content cannot expose workflows, Obsidian commands, integrations, external URLs, recording, processes, scripts, paths, arguments, or shell fragments.
+- Renders bounded, allowlisted `vcg-control` Markdown blocks under a typed policy for navigation and one fixed active-session-room chooser; note content cannot supply a room assignment, target path, workflow, Obsidian command, integration, external URL, recording, process, script, argument, or shell fragment.
 - Renders legacy `ad-statblock` blocks as labelled, non-executable Markdown after neutralizing HTML, embeds, executable code-block processors, Dataview expressions, and Meta Bind directives.
 - Applies workflow profiles (`vcg-dashboard`, `vcg-session`, `vcg-dossier`, `vcg-data-deck`, `vcg-map-room`, and `vcg-handout`) from the active note's path and frontmatter without editing the note.
 - Integrates through compiled command IDs with Omnisearch, Quick Switcher, Bookmarks, Workspaces, Audio Recorder, Dice Roller, Initiative Tracker, and Lean Terminal when those capabilities are present. Map and web-reference routes use Obsidian's core Web Viewer directly; the Omnisearch adapter remains fixed to the verified `omnisearch:show-modal` command and does not manage its index or HTTP settings.
@@ -52,6 +52,8 @@ Reload Obsidian, enable the plugin under **Community plugins**, and open the con
 The dashboard resolves campaign state from `1-Campaign/DM/Current State of Affairs.md`. It does not infer or choose a next session when `next_session` is absent, null, malformed, or not a positive integer.
 
 The three stable web-route actions are `open-veiled-map`, `open-5etools`, and `open-kobold-club`. The local map accepts only the configured credential-free `http://127.0.0.1`, `http://localhost`, or `http://[::1]` URL. 5eTools and Kobold+ use the fixed HTTPS allowlist in [`src/web-viewer.ts`](src/web-viewer.ts). An existing `webviewer` leaf with the same canonical URL is revealed; otherwise the plugin opens one new tab using the first-party navigation input `{ url, navigate: true }`. It validates the view type immediately and then boundedly waits for Web Viewer to persist the canonical URL because `mode` belongs to Web Viewer's output state. Unknown actions, changed fixed targets, credentials, non-HTTP(S) schemes, remote map hosts, malformed URLs, asynchronous state drift, timeouts, and plugin unload fail closed; a newly created rejected or canceled leaf is detached.
+
+Home and Session display **Active session room** before the other controls, with **Select active room** or **Change active room** and the validated current folder. The chooser marks **Current room**, supports keyboard search, and refuses missing, renamed or replaced folders and a selection that changed while the chooser was open. Opening the chooser or canceling it preserves all settings and activity metadata. Choosing a different room updates plugin-local selection settings and records that action; campaign notes, declared `next_session`, and played evidence remain unchanged.
 
 The active session room is a separate, explicit plugin-local selection. The native chooser lists only eligible existing direct children of `1-Campaign/Sessions`; `_Future Planning`, `_Archive`, and the aggregate `Future Sessions` folder are ineligible. The selected folder is revalidated before it is committed, displayed, or used by a workflow. Selecting it never writes Current State, chooses a lead, establishes chronology, or promotes a draft. The room name must match the selected folder basename so workflow filenames cannot escape the room.
 
@@ -66,17 +68,19 @@ Embed a smaller control surface in any note:
 ````markdown
 ```vcg-control
 title: Table controls
-subtitle: Navigation and local checks
-actions: open-current-state, open-current-leads, open-latest-played, open-session-readiness
+subtitle: Choose a working room and open campaign owners
+actions: set-active-session-room, open-active-session-control, open-current-state, open-current-leads
 compact: true
 ```
 ````
+
+The fixed `set-active-session-room` action opens the same native chooser. A block cannot preselect or assign a room: `room`, `path`, and other extra keys are rejected, and the picker accepts no target or protocol parameters. All workflow, script, command, integration, and network actions remain unavailable from Markdown.
 
 Only action IDs compiled with the `block` source in [`src/actions.ts`](src/actions.ts) are accepted. Markdown blocks are limited to 4,096 characters, 64 lines, a 120-character title, a 240-character subtitle, and 12 unique actions. Unknown keys, duplicate keys, unsafe or unknown actions, and empty action lists render as errors.
 
 ## Operating workflow command IDs
 
-These IDs are stable command and hotkey targets. Only navigation actions whose compiled `allowedSources` includes `block` may appear in a Markdown control block. Obsidian prefixes command-palette IDs with `veiled-chicago-control-plane:`.
+These IDs are stable command and hotkey targets. Only navigation actions and the fixed room chooser whose compiled `allowedSources` includes `block` may appear in a Markdown control block. Obsidian prefixes command-palette IDs with `veiled-chicago-control-plane:`.
 
 - `open-live-edge-router`
 - `open-command-search`

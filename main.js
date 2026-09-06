@@ -2471,10 +2471,10 @@ var BASE_CONTROL_ACTIONS = [
   {
     id: "set-active-session-room",
     title: "Select Active Session Room",
-    description: "Select an explicit working room without changing next_session or canon.",
+    description: "Choose an existing working folder for captures and session tools. Campaign direction remains in Current State.",
     group: "Creation and session",
     icon: "folder-key",
-    kind: "workflow"
+    kind: "session-picker"
   },
   {
     id: "open-active-session-control",
@@ -3130,9 +3130,12 @@ var ACTION_NAVIGATION = {
   "stop-map-server": { route: "system", verb: "STOP", keywords: ["process", "vite", "loopback"] }
 };
 var MARKDOWN_SAFE_ACTION_KINDS = /* @__PURE__ */ new Set(["view", "note", "dynamic-note"]);
+function isSessionRoomPickerAction(action) {
+  return action.id === "set-active-session-room" && action.kind === "session-picker" && action.target === void 0 && action.fallback === void 0 && action.scriptId === void 0 && action.protocolSafe !== true;
+}
 function allowedSourcesForAction(action) {
   const sources = ["view", "command"];
-  if (MARKDOWN_SAFE_ACTION_KINDS.has(action.kind)) sources.push("block");
+  if (MARKDOWN_SAFE_ACTION_KINDS.has(action.kind) || isSessionRoomPickerAction(action)) sources.push("block");
   if (action.protocolSafe === true) sources.push("protocol");
   return sources;
 }
@@ -7805,22 +7808,32 @@ var ConfirmActionModal = class extends import_obsidian3.Modal {
   }
 };
 var SessionRoomSuggestModal = class extends import_obsidian3.FuzzySuggestModal {
-  constructor(app, choices, onChoose, onDismiss) {
+  constructor(app, choices, currentRoomPath, onChoose, onDismiss) {
     super(app);
     this.choices = choices;
+    this.currentRoomPath = currentRoomPath;
     this.onChoose = onChoose;
     this.onDismiss = onDismiss;
-    this.setPlaceholder("Select an existing session folder\u2026");
+    this.setPlaceholder("Choose your active session room\u2026");
     this.setInstructions([
       { command: "\u2191\u2193", purpose: "navigate" },
-      { command: "\u21B5", purpose: "select existing folder" },
-      { command: "esc", purpose: "close" }
+      { command: "\u21B5", purpose: "use this room" },
+      { command: "esc", purpose: "cancel without changing room" }
     ]);
   }
   onOpen() {
     super.onOpen();
     this.modalEl.addClass("vc-control-session-room-modal");
     this.inputEl.setAttr("aria-label", "Select an existing direct-child session folder");
+    const current = this.choices.find((choice) => choice.roomPath === this.currentRoomPath);
+    const descriptionId = `vc-control-room-description-${crypto.randomUUID()}`;
+    const description = this.modalEl.createEl("p", {
+      cls: "vc-control-session-room-context",
+      text: `${current ? `Current room: ${current.displayName}.` : "No active room selected."} Selecting a working folder leaves the declared next session and canon unchanged.`,
+      attr: { id: descriptionId }
+    });
+    this.modalEl.prepend(description);
+    this.inputEl.setAttr("aria-describedby", descriptionId);
   }
   getItems() {
     return [...this.choices];
@@ -7830,6 +7843,10 @@ var SessionRoomSuggestModal = class extends import_obsidian3.FuzzySuggestModal {
   }
   renderSuggestion({ item: choice }, element) {
     element.createEl("strong", { text: choice.displayName });
+    if (choice.roomPath === this.currentRoomPath) {
+      element.createEl("span", { cls: "vc-control-session-room-current", text: "Current room" });
+      element.setAttr("aria-current", "true");
+    }
     element.createEl("small", { text: choice.roomPath });
   }
   onChooseItem(choice) {
@@ -8106,6 +8123,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     if (restoreFocus) window.setTimeout(() => this.moreTrigger?.focus({ preventScroll: true }), 0);
   }
   renderRoute(container, route, live) {
+    if (route === "home" || route === "session") this.renderActiveSessionRoom(container, live);
     switch (route) {
       case "home":
         this.renderLiveSummary(container, live);
@@ -8121,6 +8139,9 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
       case "world":
         this.renderEntityNavigator(container);
         this.renderRouteActions(container, route);
+        return;
+      case "session":
+        this.renderRouteActions(container, route, /* @__PURE__ */ new Set(["set-active-session-room"]));
         return;
       case "system":
         this.renderRouteActions(container, route);
@@ -8291,6 +8312,33 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
     this.addMetric(telemetry, "Open lead tasks", String(live.openLeadTasks));
     this.addMetric(telemetry, "Active room", live.activeSessionName ?? "NOT SELECTED");
   }
+  renderActiveSessionRoom(container, live) {
+    const active = this.plugin.activeSession();
+    const descriptionId = `vc-control-active-room-description-${this.instanceId}`;
+    const section = container.createEl("section", {
+      cls: "vc-control-section vc-control-active-room",
+      attr: { "aria-label": "Active session room", "data-vc-section": "active-session-room" }
+    });
+    const summary = section.createDiv({ cls: "vc-control-active-room-summary" });
+    summary.createEl("h2", { text: "Active session room" });
+    summary.createEl("strong", { text: active?.displayName ?? "None selected" });
+    if (active) summary.createEl("small", { cls: "vc-control-active-room-path", text: active.roomPath });
+    else if (this.plugin.settings.activeSessionRoom) {
+      summary.createEl("p", { text: "The saved room is unavailable. Choose an existing session folder." });
+    }
+    summary.createEl("p", {
+      text: `Working folder for captures and session tools. Declared next session: ${live.nextSession === null ? "not declared" : `Session ${live.nextSession}`}. Selecting a room leaves that declaration and canon unchanged.`,
+      attr: { id: descriptionId }
+    });
+    const select = section.createEl("button", {
+      cls: "mod-cta",
+      text: active ? "Change active room" : "Select active room",
+      attr: { "aria-describedby": descriptionId }
+    });
+    select.type = "button";
+    select.dataset.vcFocus = "active-room-select";
+    select.addEventListener("click", () => void this.plugin.executeAction("set-active-session-room", "view"));
+  }
   renderLiveEdgeRouter(container, live) {
     const section = container.createEl("section", {
       cls: "vc-control-router",
@@ -8312,7 +8360,7 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
       card.createEl("span", { text: value });
     }
     const actions = section.createDiv({ cls: "vc-control-router-actions" });
-    for (const id of ["open-latest-played", "open-current-state", "open-current-leads", "set-active-session-room"]) {
+    for (const id of ["open-latest-played", "open-current-state", "open-current-leads"]) {
       const action = ACTION_BY_ID.get(id);
       if (action) this.renderActionShell(actions, action, true, "router");
     }
@@ -9427,11 +9475,12 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         return action.target && this.commandAvailable(action.target) ? { available: true } : { available: false, reason: `Required plugin command is unavailable: ${action.target ?? "unknown"}` };
       case "integration":
         return resolveWebViewerActionUrl(action.id, action.target, this.settings.mapUrl) ? { available: true } : { available: false, reason: "The compiled Web Viewer URL is invalid or outside its allowlist." };
+      case "session-picker":
+        return isSessionRoomPickerAction(action) ? { available: true } : { available: false, reason: "Only the fixed active-room chooser is available." };
       case "workflow":
         if ([
           "create-managed-note",
           "capture-quick-inbox",
-          "set-active-session-room",
           "queue-canon-proposal",
           "review-evidence",
           "generate-handoff",
@@ -9518,6 +9567,10 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     try {
       await this.performAction(action);
       if (this.unloading) return;
+      if (action.kind === "session-picker") {
+        this.announceToViews("Active room chooser opened. Select a room or cancel.");
+        return;
+      }
       const success = action.kind !== "script" || this.settings.recentRuns.find((record) => record.actionId === action.id)?.ok === true;
       await this.tryRecordRecentAction(action.id, success);
       if (this.unloading) return;
@@ -9563,6 +9616,10 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     switch (action.kind) {
       case "view":
         await this.activateView(action.target);
+        break;
+      case "session-picker":
+        if (!isSessionRoomPickerAction(action)) throw new Error("Only the fixed active-room chooser is available.");
+        this.openSessionRoomSelector();
         break;
       case "note":
         await this.openFile(this.fileAt(action.target ?? ""));
@@ -9771,9 +9828,6 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         return;
       case "review-evidence":
         await this.openEvidenceReview();
-        return;
-      case "set-active-session-room":
-        this.openSessionRoomSelector();
         return;
       case "scaffold-active-session-room":
         this.proposeSessionScaffold();
@@ -10421,15 +10475,18 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     );
   }
   openSessionRoomSelector() {
+    if (this.unloading) return;
     const root = this.app.vault.getAbstractFileByPath(VAULT_PATHS.sessionsRoot);
     if (!(root instanceof import_obsidian3.TFolder)) {
       new import_obsidian3.Notice(`Sessions root is unavailable: ${VAULT_PATHS.sessionsRoot}`, 7e3);
       return;
     }
+    const folders = /* @__PURE__ */ new Map();
     const choices = root.children.flatMap((child) => {
       if (!(child instanceof import_obsidian3.TFolder)) return [];
       try {
         const roomPath = normalizeSessionRoomPath(child.path);
+        folders.set(roomPath, child);
         return [{ roomPath, displayName: normalizeSessionDisplayName(roomPath, child.name) }];
       } catch {
         return [];
@@ -10439,29 +10496,43 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       new import_obsidian3.Notice(`No selectable direct-child folders exist below ${VAULT_PATHS.sessionsRoot}.`, 7e3);
       return;
     }
+    const selectionBaseline = {
+      roomPath: this.settings.activeSessionRoom,
+      displayName: this.settings.activeSessionName
+    };
     let modal;
     modal = new SessionRoomSuggestModal(
       this.app,
       choices,
+      this.activeSession()?.roomPath ?? null,
       (choice) => {
-        void this.selectExistingSessionRoom(choice).catch((error) => this.reportActionError("Select active session room", error));
+        void this.selectExistingSessionRoom(choice, selectionBaseline, folders.get(choice.roomPath)).catch((error) => this.reportActionError("Select active session room", error));
       },
       () => this.pendingSessionRoomModals.delete(modal)
     );
     this.pendingSessionRoomModals.add(modal);
     modal.open();
   }
-  async selectExistingSessionRoom(choice) {
+  async selectExistingSessionRoom(choice, expectedSelection, expectedFolder) {
+    if (this.unloading) return;
+    if (expectedSelection && (this.settings.activeSessionRoom !== expectedSelection.roomPath || this.settings.activeSessionName !== expectedSelection.displayName)) {
+      throw new Error("The active room changed while this chooser was open. Open the chooser again.");
+    }
     const folder = this.app.vault.getAbstractFileByPath(choice.roomPath);
     if (!(folder instanceof import_obsidian3.TFolder)) throw new Error("The selected session folder no longer exists.");
+    if (expectedFolder && folder !== expectedFolder) throw new Error("The selected session folder was replaced. Open the chooser again.");
     const roomPath = normalizeSessionRoomPath(folder.path);
     const displayName = normalizeSessionDisplayName(roomPath, folder.name);
     if (roomPath !== choice.roomPath || displayName !== choice.displayName) {
       throw new Error("The selected session folder changed before selection was committed.");
     }
+    if (this.settings.activeSessionRoom === roomPath && this.settings.activeSessionName === displayName) return;
     this.settings.activeSessionRoom = roomPath;
     this.settings.activeSessionName = displayName;
     await this.saveSettings();
+    if (this.unloading) return;
+    await this.tryRecordRecentAction("set-active-session-room", true);
+    if (this.unloading) return;
     await this.refreshViews();
     new import_obsidian3.Notice(`Active session room selected: ${displayName}. No canon or next-session field changed.`, 7e3);
   }

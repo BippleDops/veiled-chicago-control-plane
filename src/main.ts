@@ -40,6 +40,7 @@ import {
   ACTION_BY_ID,
   CONTROL_ACTIONS,
   MANAGED_PROFILE_CLASSES,
+  isSessionRoomPickerAction,
   parseControlBlock,
   profilesForPath,
   type ActionSource,
@@ -632,15 +633,16 @@ class SessionRoomSuggestModal extends FuzzySuggestModal<SessionRoomChoice> {
   constructor(
     app: App,
     private readonly choices: readonly SessionRoomChoice[],
+    private readonly currentRoomPath: string | null,
     private readonly onChoose: (choice: SessionRoomChoice) => void,
     private readonly onDismiss: () => void
   ) {
     super(app);
-    this.setPlaceholder("Select an existing session folder…");
+    this.setPlaceholder("Choose your active session room…");
     this.setInstructions([
       { command: "↑↓", purpose: "navigate" },
-      { command: "↵", purpose: "select existing folder" },
-      { command: "esc", purpose: "close" }
+      { command: "↵", purpose: "use this room" },
+      { command: "esc", purpose: "cancel without changing room" }
     ]);
   }
 
@@ -648,6 +650,15 @@ class SessionRoomSuggestModal extends FuzzySuggestModal<SessionRoomChoice> {
     super.onOpen();
     this.modalEl.addClass("vc-control-session-room-modal");
     this.inputEl.setAttr("aria-label", "Select an existing direct-child session folder");
+    const current = this.choices.find((choice) => choice.roomPath === this.currentRoomPath);
+    const descriptionId = `vc-control-room-description-${crypto.randomUUID()}`;
+    const description = this.modalEl.createEl("p", {
+      cls: "vc-control-session-room-context",
+      text: `${current ? `Current room: ${current.displayName}.` : "No active room selected."} Selecting a working folder leaves the declared next session and canon unchanged.`,
+      attr: { id: descriptionId }
+    });
+    this.modalEl.prepend(description);
+    this.inputEl.setAttr("aria-describedby", descriptionId);
   }
 
   getItems(): SessionRoomChoice[] {
@@ -660,6 +671,10 @@ class SessionRoomSuggestModal extends FuzzySuggestModal<SessionRoomChoice> {
 
   renderSuggestion({ item: choice }: FuzzyMatch<SessionRoomChoice>, element: HTMLElement): void {
     element.createEl("strong", { text: choice.displayName });
+    if (choice.roomPath === this.currentRoomPath) {
+      element.createEl("span", { cls: "vc-control-session-room-current", text: "Current room" });
+      element.setAttr("aria-current", "true");
+    }
     element.createEl("small", { text: choice.roomPath });
   }
 
@@ -966,6 +981,7 @@ class ControlPlaneView extends ItemView {
   }
 
   private renderRoute(container: HTMLElement, route: PrimaryRoute, live: LiveState): void {
+    if (route === "home" || route === "session") this.renderActiveSessionRoom(container, live);
     switch (route) {
       case "home":
         this.renderLiveSummary(container, live);
@@ -981,6 +997,9 @@ class ControlPlaneView extends ItemView {
       case "world":
         this.renderEntityNavigator(container);
         this.renderRouteActions(container, route);
+        return;
+      case "session":
+        this.renderRouteActions(container, route, new Set(["set-active-session-room"]));
         return;
       case "system":
         this.renderRouteActions(container, route);
@@ -1172,6 +1191,34 @@ class ControlPlaneView extends ItemView {
     this.addMetric(telemetry, "Active room", live.activeSessionName ?? "NOT SELECTED");
   }
 
+  private renderActiveSessionRoom(container: HTMLElement, live: LiveState): void {
+    const active = this.plugin.activeSession();
+    const descriptionId = `vc-control-active-room-description-${this.instanceId}`;
+    const section = container.createEl("section", {
+      cls: "vc-control-section vc-control-active-room",
+      attr: { "aria-label": "Active session room", "data-vc-section": "active-session-room" }
+    });
+    const summary = section.createDiv({ cls: "vc-control-active-room-summary" });
+    summary.createEl("h2", { text: "Active session room" });
+    summary.createEl("strong", { text: active?.displayName ?? "None selected" });
+    if (active) summary.createEl("small", { cls: "vc-control-active-room-path", text: active.roomPath });
+    else if (this.plugin.settings.activeSessionRoom) {
+      summary.createEl("p", { text: "The saved room is unavailable. Choose an existing session folder." });
+    }
+    summary.createEl("p", {
+      text: `Working folder for captures and session tools. Declared next session: ${live.nextSession === null ? "not declared" : `Session ${live.nextSession}`}. Selecting a room leaves that declaration and canon unchanged.`,
+      attr: { id: descriptionId }
+    });
+    const select = section.createEl("button", {
+      cls: "mod-cta",
+      text: active ? "Change active room" : "Select active room",
+      attr: { "aria-describedby": descriptionId }
+    });
+    select.type = "button";
+    select.dataset.vcFocus = "active-room-select";
+    select.addEventListener("click", () => void this.plugin.executeAction("set-active-session-room", "view"));
+  }
+
   private renderLiveEdgeRouter(container: HTMLElement, live: LiveState): void {
     const section = container.createEl("section", {
       cls: "vc-control-router",
@@ -1193,7 +1240,7 @@ class ControlPlaneView extends ItemView {
       card.createEl("span", { text: value });
     }
     const actions = section.createDiv({ cls: "vc-control-router-actions" });
-    for (const id of ["open-latest-played", "open-current-state", "open-current-leads", "set-active-session-room"]) {
+    for (const id of ["open-latest-played", "open-current-state", "open-current-leads"]) {
       const action = ACTION_BY_ID.get(id);
       if (action) this.renderActionShell(actions, action, true, "router");
     }
@@ -2519,12 +2566,15 @@ export default class VeiledChicagoControlPlane extends Plugin {
         return resolveWebViewerActionUrl(action.id, action.target, this.settings.mapUrl)
           ? { available: true }
           : { available: false, reason: "The compiled Web Viewer URL is invalid or outside its allowlist." };
+      case "session-picker":
+        return isSessionRoomPickerAction(action)
+          ? { available: true }
+          : { available: false, reason: "Only the fixed active-room chooser is available." };
       case "workflow":
         if (
           [
             "create-managed-note",
             "capture-quick-inbox",
-            "set-active-session-room",
             "queue-canon-proposal",
             "review-evidence",
             "generate-handoff",
@@ -2621,6 +2671,10 @@ export default class VeiledChicagoControlPlane extends Plugin {
     try {
       await this.performAction(action);
       if (this.unloading) return;
+      if (action.kind === "session-picker") {
+        this.announceToViews("Active room chooser opened. Select a room or cancel.");
+        return; // Opening/canceling the chooser must not persist even activity settings.
+      }
       const success =
         action.kind !== "script" ||
         this.settings.recentRuns.find((record) => record.actionId === action.id)?.ok === true;
@@ -2672,6 +2726,10 @@ export default class VeiledChicagoControlPlane extends Plugin {
     switch (action.kind) {
       case "view":
         await this.activateView(action.target);
+        break;
+      case "session-picker":
+        if (!isSessionRoomPickerAction(action)) throw new Error("Only the fixed active-room chooser is available.");
+        this.openSessionRoomSelector();
         break;
       case "note":
         await this.openFile(this.fileAt(action.target ?? ""));
@@ -2895,9 +2953,6 @@ export default class VeiledChicagoControlPlane extends Plugin {
         return;
       case "review-evidence":
         await this.openEvidenceReview();
-        return;
-      case "set-active-session-room":
-        this.openSessionRoomSelector();
         return;
       case "scaffold-active-session-room":
         this.proposeSessionScaffold();
@@ -3523,16 +3578,19 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private openSessionRoomSelector(): void {
+    if (this.unloading) return;
     const root = this.app.vault.getAbstractFileByPath(VAULT_PATHS.sessionsRoot);
     if (!(root instanceof TFolder)) {
       new Notice(`Sessions root is unavailable: ${VAULT_PATHS.sessionsRoot}`, 7000);
       return;
     }
+    const folders = new Map<string, TFolder>();
     const choices = root.children
       .flatMap((child): SessionRoomChoice[] => {
         if (!(child instanceof TFolder)) return [];
         try {
           const roomPath = normalizeSessionRoomPath(child.path);
+          folders.set(roomPath, child);
           return [{ roomPath, displayName: normalizeSessionDisplayName(roomPath, child.name) }];
         } catch {
           return [];
@@ -3544,12 +3602,18 @@ export default class VeiledChicagoControlPlane extends Plugin {
       return;
     }
 
+    const selectionBaseline = {
+      roomPath: this.settings.activeSessionRoom,
+      displayName: this.settings.activeSessionName
+    };
     let modal: SessionRoomSuggestModal;
     modal = new SessionRoomSuggestModal(
       this.app,
       choices,
+      this.activeSession()?.roomPath ?? null,
       (choice) => {
-        void this.selectExistingSessionRoom(choice).catch((error) => this.reportActionError("Select active session room", error));
+        void this.selectExistingSessionRoom(choice, selectionBaseline, folders.get(choice.roomPath))
+          .catch((error) => this.reportActionError("Select active session room", error));
       },
       () => this.pendingSessionRoomModals.delete(modal)
     );
@@ -3557,17 +3621,31 @@ export default class VeiledChicagoControlPlane extends Plugin {
     modal.open();
   }
 
-  private async selectExistingSessionRoom(choice: SessionRoomChoice): Promise<void> {
+  private async selectExistingSessionRoom(
+    choice: SessionRoomChoice,
+    expectedSelection?: { roomPath: string | null; displayName: string | null },
+    expectedFolder?: TFolder
+  ): Promise<void> {
+    if (this.unloading) return;
+    if (expectedSelection && (this.settings.activeSessionRoom !== expectedSelection.roomPath ||
+        this.settings.activeSessionName !== expectedSelection.displayName)) {
+      throw new Error("The active room changed while this chooser was open. Open the chooser again.");
+    }
     const folder = this.app.vault.getAbstractFileByPath(choice.roomPath);
     if (!(folder instanceof TFolder)) throw new Error("The selected session folder no longer exists.");
+    if (expectedFolder && folder !== expectedFolder) throw new Error("The selected session folder was replaced. Open the chooser again.");
     const roomPath = normalizeSessionRoomPath(folder.path);
     const displayName = normalizeSessionDisplayName(roomPath, folder.name);
     if (roomPath !== choice.roomPath || displayName !== choice.displayName) {
       throw new Error("The selected session folder changed before selection was committed.");
     }
+    if (this.settings.activeSessionRoom === roomPath && this.settings.activeSessionName === displayName) return;
     this.settings.activeSessionRoom = roomPath;
     this.settings.activeSessionName = displayName;
     await this.saveSettings();
+    if (this.unloading) return;
+    await this.tryRecordRecentAction("set-active-session-room", true);
+    if (this.unloading) return;
     await this.refreshViews();
     new Notice(`Active session room selected: ${displayName}. No canon or next-session field changed.`, 7000);
   }

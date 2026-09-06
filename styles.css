@@ -326,6 +326,49 @@
   border-block-start: 3px solid var(--vccp-signal);
 }
 
+.vc-control-active-room {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  border-block-start: 3px solid var(--vccp-signal);
+}
+
+.vc-control-active-room-summary {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.vc-control-active-room-summary h2,
+.vc-control-active-room-summary p {
+  margin: 0 0 0.45rem;
+}
+
+.vc-control-active-room-path {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.vc-control-active-room > button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.vc-control-session-room-context {
+  margin: 0.8rem 1rem;
+  color: var(--text-muted);
+}
+
+.vc-control-session-room-current {
+  margin-inline-start: 0.6rem;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-accent);
+}
+
 .vc-control-router-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { ACTION_BY_ID, CONTROL_ACTIONS, CONTROL_BLOCK_LIMITS, parseControlBlock } from "../src/actions";
+import { ACTION_BY_ID, CONTROL_ACTIONS, CONTROL_BLOCK_LIMITS, isSessionRoomPickerAction, parseControlBlock } from "../src/actions";
 
 for (const action of CONTROL_ACTIONS) {
   assert.equal(action.allowedSources.includes("view"), true, `${action.id} must remain available in the first-party view`);
@@ -13,7 +13,7 @@ for (const action of CONTROL_ACTIONS) {
   assert.equal(action.allowedSources.includes("protocol"), action.protocolSafe === true);
   assert.equal(
     action.allowedSources.includes("block"),
-    ["view", "note", "dynamic-note"].includes(action.kind),
+    ["view", "note", "dynamic-note"].includes(action.kind) || isSessionRoomPickerAction(action),
     `${action.id} has an unexpected Markdown source policy`
   );
 }
@@ -35,6 +35,18 @@ for (const id of [
   assert.equal(ACTION_BY_ID.get(id)?.allowedSources.includes("block"), false, `${id} must be blocked from Markdown`);
 }
 assert.ok(CONTROL_ACTIONS.filter(({ kind }) => kind === "workflow").every(({ allowedSources }) => !allowedSources.includes("block")));
+const picker = ACTION_BY_ID.get("set-active-session-room")!;
+assert.equal(picker.kind, "session-picker");
+assert.deepEqual(CONTROL_ACTIONS.filter(isSessionRoomPickerAction).map(({ id }) => id), [picker.id]);
+assert.equal(picker.allowedSources.includes("block"), true);
+assert.equal(picker.allowedSources.includes("protocol"), false);
+assert.equal(isSessionRoomPickerAction({ ...picker, id: "another-picker" }), false);
+for (const override of [{ target: "1-Campaign/Sessions/Session 9" }, { scriptId: "assign-room" }, { fallback: "room" }, { protocolSafe: true }]) {
+  assert.equal(isSessionRoomPickerAction({ ...picker, ...override }), false);
+}
+assert.deepEqual(parseControlBlock("actions: set-active-session-room").actions, [picker.id]);
+assert.throws(() => parseControlBlock("actions: set-active-session-room\nroom: 1-Campaign/Sessions/Session 9"), /Unsupported key/);
+assert.throws(() => parseControlBlock("actions: set-active-session-room?room=Session9"), /Unknown action/);
 
 assert.deepEqual(
   parseControlBlock("title: Read only\nsubtitle: Fixed navigation\nactions: open-current-state, open-current-leads\ncompact: true"),

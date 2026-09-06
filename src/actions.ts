@@ -14,6 +14,7 @@ export type ActionKind =
   | "view"
   | "note"
   | "dynamic-note"
+  | "session-picker"
   | "command"
   | "integration"
   | "external"
@@ -230,10 +231,10 @@ const BASE_CONTROL_ACTIONS = [
   {
     id: "set-active-session-room",
     title: "Select Active Session Room",
-    description: "Select an explicit working room without changing next_session or canon.",
+    description: "Choose an existing working folder for captures and session tools. Campaign direction remains in Current State.",
     group: "Creation and session",
     icon: "folder-key",
-    kind: "workflow"
+    kind: "session-picker"
   },
   {
     id: "open-active-session-control",
@@ -899,9 +900,16 @@ const ACTION_NAVIGATION = {
 
 const MARKDOWN_SAFE_ACTION_KINDS = new Set<ActionKind>(["view", "note", "dynamic-note"]);
 
+/** This one picker accepts no room, command, script, URL, or protocol assignment. */
+export function isSessionRoomPickerAction(action: ControlActionBase): boolean {
+  return action.id === "set-active-session-room" && action.kind === "session-picker" &&
+    action.target === undefined && action.fallback === undefined && action.scriptId === undefined &&
+    action.protocolSafe !== true;
+}
+
 function allowedSourcesForAction(action: ControlActionBase): readonly ActionSource[] {
   const sources: ActionSource[] = ["view", "command"];
-  if (MARKDOWN_SAFE_ACTION_KINDS.has(action.kind)) sources.push("block");
+  if (MARKDOWN_SAFE_ACTION_KINDS.has(action.kind) || isSessionRoomPickerAction(action)) sources.push("block");
   if (action.protocolSafe === true) sources.push("protocol");
   return sources;
 }

@@ -4,6 +4,7 @@ import esbuild from "esbuild";
 
 const testEntries = [
   "tests/action-policy.test.ts",
+  "tests/session-room-picker.test.ts",
   "tests/accessibility-contract.test.ts",
   "tests/evidence-ledger.test.ts",
   "tests/capture-drafts.test.ts",
