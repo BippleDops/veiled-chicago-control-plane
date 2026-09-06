@@ -12,7 +12,7 @@ Version 1.4.1 removes the three Custom Frames command dependencies without chang
 4. Choose the latest release and enable **Veiled Chicago Control Plane**.
 5. Use the radar ribbon icon or run **Veiled Chicago Control Plane: Control Plane** from the command palette.
 
-BRAT installs `manifest.json`, `main.js`, and `styles.css` from the latest published release. Each release tag must exactly match the version in `manifest.json`.
+BRAT installs `manifest.json`, `main.js`, and `styles.css` from the latest published release. Each release tag is `v` plus the exact version in `manifest.json`; the release workflow fails on any mismatch.
 
 ## Manual install
 
@@ -154,7 +154,7 @@ Session rooms are direct children of `1-Campaign/Sessions`. Quick capture append
 
 ## Development
 
-Requirements: Node.js 20 or newer.
+Requirements: Node.js 22 or newer.
 
 ```bash
 npm install
@@ -167,7 +167,7 @@ The repository keeps the production bundle checked in because BRAT installs rele
 node scripts/verify-release.mjs
 ```
 
-CI installs from `package-lock.json` with `npm ci`, runs the full verifier, and fails if the committed `main.js` differs from the source build.
+CI installs from `package-lock.json` with `npm ci`, runs the full verifier, and fails if the committed `main.js` differs from the source build. Every GitHub Action in [`.github/workflows`](.github/workflows) is pinned to a commit SHA, and Dependabot proposes weekly npm and Action updates.
 
 `feature-contract.json` mirrors the canonical `NAV-01` through `GOV-10` taxonomy and exposes owner, status, evidence, test, and gate fields for vault integration checks. The vault's `9-System/Docs/Vault Operations/upgrade-features.json` remains the overall authority.
 
@@ -175,10 +175,12 @@ CI installs from `package-lock.json` with `npm ci`, runs the full verifier, and 
 
 For every release:
 
-1. Set the same version in `manifest.json`, `package.json`, and `versions.json`.
-2. Build and run `npm run verify`.
-3. Tag the commit with the exact version, without a `v` prefix.
-4. Attach `manifest.json`, `main.js`, and `styles.css` to the GitHub release.
+1. Set the same version in `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`, and add a `## X.Y.Z` section to `CHANGELOG.md`.
+2. Build, run `npm run verify`, and commit the regenerated `main.js`.
+3. Tag the commit `vX.Y.Z` (for example `v1.4.2`) and push the tag.
+4. The [release workflow](.github/workflows/release.yml) re-runs the verifier, fails if the tag does not match `manifest.json`, and creates or updates the GitHub release with `manifest.json`, `main.js`, and `styles.css` attached. Its body is the matching `CHANGELOG.md` section. Re-run it for an existing tag from the Actions tab (`workflow_dispatch`) if the assets ever need to be republished.
+
+Releases 1.0.0 through 1.4.1 were tagged without the `v` prefix and had their assets attached by hand; BRAT orders either form by semantic version.
 
 ## License
 

@@ -1,0 +1,72 @@
+name: Publish release assets
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)publish, for example v1.4.2"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+      - name: Verify committed bundle matches source
+        run: git diff --exit-code -- main.js
+      - name: Verify tag matches manifest version
+        run: |
+          set -euo pipefail
+          expected="${RELEASE_TAG#v}"
+          manifest="$(node -p 'require("./manifest.json").version')"
+          if [ "$expected" != "$manifest" ]; then
+            echo "::error::tag ${RELEASE_TAG} does not match manifest.json version ${manifest}"
+            exit 1
+          fi
+          echo "tag ${RELEASE_TAG} matches manifest.json ${manifest}"
+      - name: Extract changelog section
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          awk -v version="$version" '
+            /^## / { printing = ($2 == version) ; next }
+            printing { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > /tmp/release-notes.md
+          if [ ! -s /tmp/release-notes.md ]; then
+            echo "No CHANGELOG.md section found for ${version}; using a generic body." >&2
+            printf 'Release %s. See CHANGELOG.md for details.\n' "$version" > /tmp/release-notes.md
+          fi
+          cat /tmp/release-notes.md
+      - name: Create or update GitHub release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
+          body_path: /tmp/release-notes.md
+          fail_on_unmatched_files: true
+          files: |
+            manifest.json
+            main.js
+            styles.css
