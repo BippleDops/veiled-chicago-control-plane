@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { createCanonProposalRecord, createEvidenceRecord, serializeLedgerJsonl, sha256Hex } from "../src/evidence-ledger";
 import { VAULT_PATHS } from "../src/paths";
-import { buildTargetBaseline } from "../src/operating";
+import { buildManagedNoteProposal, buildTargetBaseline } from "../src/operating";
 
 const require = createRequire(resolve("package.json"));
 const esbuild = require("esbuild") as typeof import("esbuild");
@@ -134,4 +134,37 @@ cancelled = true;
 finishLedger(ledgers.get(VAULT_PATHS.evidenceLedger)!);
 await opening;
 assert.equal(formCount, beforeForms, "Canceled record lookup cannot open a late selection form");
+
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+Object.defineProperty(globalThis, "window", { configurable: true, value: { setTimeout } });
+try {
+  let ledgerReads = 0;
+  let generalProposal: any;
+  const generalHost: any = Object.assign(Object.create(methods), {
+    unloading: false,
+    app: { workspace: { getActiveViewOfType: () => null } },
+    fileAt: (path: string) => Object.assign(new TFile(path), { stat: { size: 0, mtime: 1 } }),
+    readOptionalLedger: async () => { ledgerReads += 1; return ""; },
+    today: () => "2026-09-06", proposalId: () => "vcg-general-fixture",
+    openWorkflowModal: host.openWorkflowModal,
+    reviewProposal: (proposal: any) => { generalProposal = proposal; }
+  });
+  generalHost.openManagedNoteWizard();
+  form.submit({ schema: "correction", title: "Journal correction" });
+  assert.equal(form.fields[0].options.general, "General correction note");
+  await form.submit({ relation: "general" });
+  await new Promise((done) => setTimeout(done, 0));
+  assert.deepEqual(form.fields.map((field: any) => [field.id, field.required]), [["evidence_source", true], ["affected_owner", false]]);
+  assert.throws(() => form.submit({ evidence_source: "", affected_owner: "" }), /Evidence source/);
+  const fields = { evidence_source: "[[1-Campaign/Sessions/Session 8/Session 8 Journal]]", affected_owner: "[[2-World/Chicago/Source]]" };
+  form.submit(fields);
+  assert.deepEqual(generalProposal, buildManagedNoteProposal({ schemaId: "correction", title: "Journal correction", fields, createdDate: "2026-09-06", proposalId: "vcg-general-fixture" }));
+  assert.equal(ledgerReads, 0, "General correction retains its manual-source contract without reading typed ledgers");
+  for (const relation of ["capture", "supersession"]) {
+    await assert.rejects(generalHost.openManagedRecordRelation("Empty ledger", relation), /ledger is empty/);
+  }
+} finally {
+  if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+  else Reflect.deleteProperty(globalThis, "window");
+}
 console.log("managed-evidence-runtime-tests PASS existing wizard routing, exact selected quote, saved-source and editor freshness, record-ledger binding, cancellation and unload");

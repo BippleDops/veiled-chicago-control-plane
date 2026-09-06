@@ -9880,22 +9880,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           this.openSupportingTextReview(title, selection, editorView);
           return;
         }
-        if (schemaId === "correction") {
-          let dismissed = false;
-          this.openWorkflowModal(
-            "Continuity correction",
-            "Choose an explicit record relation. The new note does not rewrite evidence, change typed candidate status, or promote canon.",
-            [{ id: "relation", label: "Relation", type: "select", required: true, value: "capture", options: { capture: "Amend an original capture", supersession: "Record an explicit candidate replacement" } }],
-            "Choose records",
-            (values2) => this.openManagedRecordRelation(title, stringValue(values2, "relation"), () => dismissed),
-            void 0,
-            () => {
-              dismissed = true;
-            }
-          );
-          return;
-        }
-        window.setTimeout(() => {
+        const openSchemaForm = () => window.setTimeout(() => {
           if (this.unloading) return;
           this.openWorkflowModal(
             schema.title,
@@ -9923,6 +9908,30 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
             }
           );
         }, 0);
+        if (schemaId === "correction") {
+          let dismissed = false;
+          this.openWorkflowModal(
+            "Continuity correction",
+            "Choose a general source note or an explicit record relation. The new note does not rewrite evidence, change typed candidate status, or promote canon.",
+            [{ id: "relation", label: "Correction type", type: "select", required: true, value: "capture", options: { general: "General correction note", capture: "Amend an original capture", supersession: "Record an explicit candidate replacement" } }],
+            "Continue",
+            (values2) => {
+              if (this.unloading || dismissed) return;
+              const relation = stringValue(values2, "relation");
+              if (relation === "general") {
+                openSchemaForm();
+                return;
+              }
+              return this.openManagedRecordRelation(title, relation, () => dismissed);
+            },
+            void 0,
+            () => {
+              dismissed = true;
+            }
+          );
+          return;
+        }
+        openSchemaForm();
       }
     );
   }

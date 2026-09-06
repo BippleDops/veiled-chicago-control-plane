@@ -3005,14 +3005,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
           this.openSupportingTextReview(title, selection, editorView);
           return;
         }
-        if (schemaId === "correction") {
-          let dismissed = false;
-          this.openWorkflowModal("Continuity correction", "Choose an explicit record relation. The new note does not rewrite evidence, change typed candidate status, or promote canon.",
-            [{ id: "relation", label: "Relation", type: "select", required: true, value: "capture", options: { capture: "Amend an original capture", supersession: "Record an explicit candidate replacement" } }],
-            "Choose records", (values) => this.openManagedRecordRelation(title, stringValue(values, "relation"), () => dismissed), undefined, () => { dismissed = true; });
-          return;
-        }
-        window.setTimeout(() => {
+        const openSchemaForm = () => window.setTimeout(() => {
           if (this.unloading) return;
           this.openWorkflowModal(
             schema.title,
@@ -3040,6 +3033,19 @@ export default class VeiledChicagoControlPlane extends Plugin {
             }
           );
         }, 0);
+        if (schemaId === "correction") {
+          let dismissed = false;
+          this.openWorkflowModal("Continuity correction", "Choose a general source note or an explicit record relation. The new note does not rewrite evidence, change typed candidate status, or promote canon.",
+            [{ id: "relation", label: "Correction type", type: "select", required: true, value: "capture", options: { general: "General correction note", capture: "Amend an original capture", supersession: "Record an explicit candidate replacement" } }],
+            "Continue", (values) => {
+              if (this.unloading || dismissed) return;
+              const relation = stringValue(values, "relation");
+              if (relation === "general") { openSchemaForm(); return; }
+              return this.openManagedRecordRelation(title, relation, () => dismissed);
+            }, undefined, () => { dismissed = true; });
+          return;
+        }
+        openSchemaForm();
       }
     );
   }
