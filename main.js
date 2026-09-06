@@ -8935,9 +8935,84 @@ var ControlPlaneSettingTab = class extends import_obsidian3.PluginSettingTab {
     });
   }
 };
+var ControlBlockRenderChild = class extends import_obsidian3.MarkdownRenderChild {
+  constructor(element, plugin, source) {
+    super(element);
+    this.plugin = plugin;
+    this.source = source;
+  }
+  buttons = /* @__PURE__ */ new Map();
+  roomStatus = null;
+  active = false;
+  connectedOnce = false;
+  onload() {
+    this.active = true;
+    this.connectedOnce = false;
+    const element = this.containerEl;
+    element.empty();
+    element.addClass("vc-control-block-host");
+    try {
+      const spec = parseControlBlock(this.source);
+      const section = element.createEl("section", {
+        cls: `vc-control-block${spec.compact ? " is-compact" : ""}`,
+        attr: { "aria-label": spec.title }
+      });
+      const header = section.createEl("header");
+      header.createEl("h3", { text: spec.title });
+      header.createEl("p", { text: spec.subtitle });
+      if (spec.actions.includes("set-active-session-room")) {
+        this.roomStatus = section.createEl("p", {
+          cls: "vc-control-block-room",
+          attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" }
+        });
+      }
+      const grid = section.createDiv({ cls: "vc-control-block-grid" });
+      for (const actionId of spec.actions) {
+        const action = ACTION_BY_ID.get(actionId);
+        if (action) {
+          const button = this.plugin.createActionButton(action, "block", void 0, spec.compact, this);
+          this.buttons.set(action, button);
+          grid.appendChild(button);
+        }
+      }
+      this.plugin.registerControlBlock(this);
+      this.refresh();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const alert = element.createEl("div", {
+        cls: "vc-control-block-error",
+        attr: { role: "alert" }
+      });
+      alert.createEl("strong", { text: "Invalid vcg-control block" });
+      alert.createEl("p", { text: message });
+    }
+  }
+  refresh() {
+    if (!this.active) return;
+    if (!this.containerEl.isConnected && this.connectedOnce) {
+      this.unload();
+      return;
+    }
+    this.connectedOnce ||= this.containerEl.isConnected;
+    if (this.roomStatus) {
+      const active = this.plugin.activeSession();
+      const selected = active ? `Active session room: ${active.displayName} (${active.roomPath}).` : `Active session room: None selected.${this.plugin.settings.activeSessionRoom ? " The saved room is unavailable; choose an existing room." : ""}`;
+      const status = `${selected} Selection changes Control Plane settings only; it does not change declared next session or campaign canon.`;
+      if (this.roomStatus.textContent !== status) this.roomStatus.setText(status);
+    }
+    for (const [action, button] of this.buttons) this.plugin.refreshActionButton(button, action);
+  }
+  onunload() {
+    this.active = false;
+    this.plugin.unregisterControlBlock(this);
+    this.buttons.clear();
+    this.roomStatus = null;
+  }
+};
 var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
   settings = { ...DEFAULT_SETTINGS };
   runningActions = /* @__PURE__ */ new Set();
+  mountedControlBlocks = /* @__PURE__ */ new Set();
   profileAssignments = /* @__PURE__ */ new Map();
   attributeAssignments = /* @__PURE__ */ new Map();
   tabSelectSnapshots = /* @__PURE__ */ new Map();
@@ -8994,8 +9069,8 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         }
       });
     }
-    this.registerMarkdownCodeBlockProcessor("vcg-control", (source, element) => {
-      this.renderControlBlock(source, element);
+    this.registerMarkdownCodeBlockProcessor("vcg-control", (source, element, context) => {
+      context.addChild(new ControlBlockRenderChild(element, this, source));
     });
     this.registerMarkdownCodeBlockProcessor("ad-statblock", async (source, element, context) => {
       await this.renderAdStatblock(source, element, context.sourcePath);
@@ -9076,6 +9151,8 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
     this.activeChildren.clear();
     this.runningActions.clear();
+    for (const child of [...this.mountedControlBlocks]) child.unload();
+    this.mountedControlBlocks.clear();
     this.webViewerController?.clear();
     this.webViewerController = null;
     this.clearManagedProfiles();
@@ -9200,6 +9277,10 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       if (this.unloading) return;
       const view = leaf.view;
       if (view instanceof ControlPlaneView) await view.render(announcement);
+    }
+    for (const child of [...this.mountedControlBlocks]) {
+      if (this.unloading) return;
+      child.refresh();
     }
     await this.updateStatusButton();
   }
@@ -9331,7 +9412,7 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     const content = await this.app.vault.cachedRead(file);
     return (content.match(/^\s*[-*]\s+\[ \]\s+/gm) ?? []).length;
   }
-  createActionButton(action, source, focusKey, compact = false) {
+  createActionButton(action, source, focusKey, compact = false, owner) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "vc-control-action";
@@ -9379,35 +9460,44 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       text: running ? "RUNNING" : availability.available ? action.verb : "UNAVAILABLE"
     });
     if (running) button.addClass("is-running");
-    button.addEventListener("click", () => void this.executeAction(action.id, source));
+    const onClick = () => void this.executeAction(action.id, source);
+    if (owner) owner.registerDomEvent(button, "click", onClick);
+    else button.addEventListener("click", onClick);
     return button;
   }
-  renderControlBlock(source, element) {
-    element.empty();
-    element.addClass("vc-control-block-host");
-    try {
-      const spec = parseControlBlock(source);
-      const section = element.createEl("section", {
-        cls: `vc-control-block${spec.compact ? " is-compact" : ""}`,
-        attr: { "aria-label": spec.title }
+  registerControlBlock(child) {
+    this.mountedControlBlocks.add(child);
+  }
+  unregisterControlBlock(child) {
+    this.mountedControlBlocks.delete(child);
+  }
+  refreshActionButton(button, action) {
+    const availability = this.getAvailability(action);
+    const running = this.runningActions.has(action.id);
+    button.setAttribute("aria-disabled", String(!availability.available));
+    button.setAttribute("aria-busy", String(running));
+    button.toggleClass("is-running", running);
+    if (availability.reason) button.setAttribute("title", availability.reason);
+    else button.removeAttribute("title");
+    const description = button.querySelector(".vc-control-action-description");
+    const copy = button.querySelector(".vc-control-action-copy");
+    let reason = button.querySelector(".vc-control-action-reason");
+    if (availability.reason && copy) {
+      reason ??= copy.createSpan({
+        cls: "vc-control-action-reason",
+        attr: { id: `vc-control-action-reason-${crypto.randomUUID()}` }
       });
-      const header = section.createEl("header");
-      header.createEl("h3", { text: spec.title });
-      header.createEl("p", { text: spec.subtitle });
-      const grid = section.createDiv({ cls: "vc-control-block-grid" });
-      for (const actionId of spec.actions) {
-        const action = ACTION_BY_ID.get(actionId);
-        if (action) grid.appendChild(this.createActionButton(action, "block"));
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const alert = element.createEl("div", {
-        cls: "vc-control-block-error",
-        attr: { role: "alert" }
-      });
-      alert.createEl("strong", { text: "Invalid vcg-control block" });
-      alert.createEl("p", { text: message });
+      reason.setText(`${availability.available ? "Fallback" : "Unavailable"}: ${availability.reason}`);
+    } else {
+      reason?.remove();
+      reason = null;
     }
+    button.setAttribute("aria-describedby", [description?.id, reason?.id].filter(Boolean).join(" "));
+    button.querySelector(".vc-control-action-state")?.setText(
+      running ? "RUNNING" : availability.available ? action.verb : "UNAVAILABLE"
+    );
+    const icon = button.querySelector(".vc-control-action-icon");
+    if (icon) (0, import_obsidian3.setIcon)(icon, running ? "loader-circle" : action.icon);
   }
   async renderAdStatblock(source, element, sourcePath) {
     element.empty();

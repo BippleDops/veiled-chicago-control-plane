@@ -76,6 +76,8 @@ compact: true
 
 The fixed `set-active-session-room` action opens the same native chooser. A block cannot preselect or assign a room: `room`, `path`, and other extra keys are rejected, and the picker accepts no target or protocol parameters. All workflow, script, command, integration, and network actions remain unavailable from Markdown.
 
+Blocks containing the chooser show the validated current room or **None selected**. Mounted controls refresh their availability after selection or clearing without replacing the focused button. Obsidian owns each block's listener lifecycle; disposing the block or unloading the plugin releases its refresh registration and listeners.
+
 Only action IDs compiled with the `block` source in [`src/actions.ts`](src/actions.ts) are accepted. Markdown blocks are limited to 4,096 characters, 64 lines, a 120-character title, a 240-character subtitle, and 12 unique actions. Unknown keys, duplicate keys, unsafe or unknown actions, and empty action lists render as errors.
 
 ## Operating workflow command IDs
