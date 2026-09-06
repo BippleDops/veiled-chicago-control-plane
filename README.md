@@ -163,7 +163,7 @@ npm install
 npm run verify
 ```
 
-The repository keeps the production bundle checked in because BRAT installs release assets rather than building TypeScript on the client. A dependency-free release check is also available:
+`npm run verify` typechecks `src/` and `tests/` (`tsconfig.json` and `tsconfig.tests.json`), runs every `tests/*.test.ts` file it discovers with a per-file pass/fail report, builds the bundle, and runs the release check. The repository keeps the production bundle checked in because BRAT installs release assets rather than building TypeScript on the client. A dependency-free release check is also available:
 
 ```bash
 node scripts/verify-release.mjs

@@ -18,7 +18,7 @@
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
     "test": "node scripts/run-tests.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tests.json",
     "release:check": "node scripts/verify-release.mjs",
     "verify": "npm run typecheck && npm test && npm run build && npm run release:check"
   },
