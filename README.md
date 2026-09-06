@@ -109,7 +109,7 @@ The plugin invokes only:
 python3 9-System/Automation/scripts/vcg_control.py run <fixed-action-id> --json
 ```
 
-No shell is involved. The wrapper maintains a second allowlist, accepts no arbitrary command or path, redacts the vault root from stored output, and refuses to stop a map process it cannot prove it owns. The wrapper currently requires macOS/POSIX process tools; other desktop platforms retain the non-process features.
+No shell is involved. The wrapper maintains a second allowlist, accepts no arbitrary command or path, redacts the vault root from stored output, and refuses to stop a map process it cannot prove it owns. The wrapper currently requires macOS/POSIX process tools; other desktop platforms retain the non-process features. [`companion/README.md`](companion/README.md) documents the wrapper's CLI contract, the vault audit scripts and map app it expects, its exit codes, and the stub scripts plus `unittest` suite that exercise it outside the personal vault.
 
 The interpreter (`python3` by default, resolved from the desktop app's `PATH`) and the display-only tool paths probed by the Runtime & Tool Health view (Obsidian CLI, n8n, ffmpeg, whisper-cli, and the Whisper model) are configurable under **Settings → Veiled Chicago Control Plane → Environment**. Empty fields fall back to the compiled defaults, which are the former hardcoded Homebrew locations.
 
