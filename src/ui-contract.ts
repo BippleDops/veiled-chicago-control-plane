@@ -43,6 +43,18 @@ export function escapeSurface(contextOpen: boolean, moreOpen: boolean): "context
 }
 
 /** Deterministic, CSS-safe token for stable runtime label/description IDs. */
+/** Lower-case ASCII token for data attributes and DOM ids; null when nothing safe remains. */
+export function attributeToken(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const token = value
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  return token || null;
+}
+
 export function stableDomIdToken(value: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < value.length; index += 1) {

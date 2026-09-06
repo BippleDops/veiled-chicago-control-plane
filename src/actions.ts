@@ -10,15 +10,10 @@ export type ActionGroup =
   | "Applications"
   | "Automation";
 
-export type ActionKind =
-  | "view"
-  | "note"
-  | "dynamic-note"
-  | "command"
-  | "integration"
-  | "external"
-  | "workflow"
-  | "script";
+/** Every action kind the plugin can dispatch; the release check requires each to be used by at least one action. */
+export const ACTION_KINDS = ["view", "note", "dynamic-note", "command", "integration", "workflow", "script"] as const;
+
+export type ActionKind = (typeof ACTION_KINDS)[number];
 
 export type ActionSource = "view" | "block" | "command" | "protocol";
 

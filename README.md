@@ -12,7 +12,7 @@ Version 1.4.1 removes the three Custom Frames command dependencies without chang
 4. Choose the latest release and enable **Veiled Chicago Control Plane**.
 5. Use the radar ribbon icon or run **Veiled Chicago Control Plane: Control Plane** from the command palette.
 
-BRAT installs `manifest.json`, `main.js`, and `styles.css` from the latest published release. Each release tag must exactly match the version in `manifest.json`.
+BRAT installs `manifest.json`, `main.js`, and `styles.css` from the latest published release. Each release tag is `v` plus the exact version in `manifest.json`; the release workflow fails on any mismatch.
 
 ## Manual install
 
@@ -109,9 +109,11 @@ The plugin invokes only:
 python3 9-System/Automation/scripts/vcg_control.py run <fixed-action-id> --json
 ```
 
-No shell is involved. The wrapper maintains a second allowlist, accepts no arbitrary command or path, redacts the vault root from stored output, and refuses to stop a map process it cannot prove it owns. The wrapper currently requires macOS/POSIX process tools; other desktop platforms retain the non-process features.
+No shell is involved. The wrapper maintains a second allowlist, accepts no arbitrary command or path, redacts the vault root from stored output, and refuses to stop a map process it cannot prove it owns. The wrapper currently requires macOS/POSIX process tools; other desktop platforms retain the non-process features. [`companion/README.md`](companion/README.md) documents the wrapper's CLI contract, the vault audit scripts and map app it expects, its exit codes, and the stub scripts plus `unittest` suite that exercise it outside the personal vault.
 
-Local automation is disabled by default. Start/stop actions require confirmation by default. Terminal, recording, process, external, integration, script, and workflow actions cannot be dispatched from Markdown; terminal and process actions also remain protocol-unsafe and cannot run through `obsidian://vc-control`.
+The interpreter (`python3` by default, resolved from the desktop app's `PATH`) and the display-only tool paths probed by the Runtime & Tool Health view (Obsidian CLI, n8n, ffmpeg, whisper-cli, and the Whisper model) are configurable under **Settings → Veiled Chicago Control Plane → Environment**. Empty fields fall back to the compiled defaults, which are the former hardcoded Homebrew locations.
+
+Local automation is disabled by default. Start/stop actions require confirmation by default. Terminal, recording, process, integration, script, and workflow actions cannot be dispatched from Markdown; terminal and process actions also remain protocol-unsafe and cannot run through `obsidian://vc-control`. There is no action kind that opens arbitrary external URLs; web references go through the fixed Web Viewer allowlist only.
 
 ## Vault hierarchy contract
 
@@ -154,20 +156,20 @@ Session rooms are direct children of `1-Campaign/Sessions`. Quick capture append
 
 ## Development
 
-Requirements: Node.js 20 or newer.
+Requirements: Node.js 22 or newer.
 
 ```bash
 npm install
 npm run verify
 ```
 
-The repository keeps the production bundle checked in because BRAT installs release assets rather than building TypeScript on the client. A dependency-free release check is also available:
+`npm run verify` typechecks `src/` and `tests/` (`tsconfig.json` and `tsconfig.tests.json`), runs every `tests/*.test.ts` file it discovers with a per-file pass/fail report, builds the bundle, and runs the release check. The repository keeps the production bundle checked in because BRAT installs release assets rather than building TypeScript on the client. A dependency-free release check is also available:
 
 ```bash
 node scripts/verify-release.mjs
 ```
 
-CI installs from `package-lock.json` with `npm ci`, runs the full verifier, and fails if the committed `main.js` differs from the source build.
+CI installs from `package-lock.json` with `npm ci`, runs the full verifier, and fails if the committed `main.js` differs from the source build. Every GitHub Action in [`.github/workflows`](.github/workflows) is pinned to a commit SHA, and Dependabot proposes weekly npm and Action updates.
 
 `feature-contract.json` mirrors the canonical `NAV-01` through `GOV-10` taxonomy and exposes owner, status, evidence, test, and gate fields for vault integration checks. The vault's `9-System/Docs/Vault Operations/upgrade-features.json` remains the overall authority.
 
@@ -175,10 +177,12 @@ CI installs from `package-lock.json` with `npm ci`, runs the full verifier, and 
 
 For every release:
 
-1. Set the same version in `manifest.json`, `package.json`, and `versions.json`.
-2. Build and run `npm run verify`.
-3. Tag the commit with the exact version, without a `v` prefix.
-4. Attach `manifest.json`, `main.js`, and `styles.css` to the GitHub release.
+1. Set the same version in `manifest.json`, `package.json`, `package-lock.json`, and `versions.json`, and add a `## X.Y.Z` section to `CHANGELOG.md`.
+2. Build, run `npm run verify`, and commit the regenerated `main.js`.
+3. Tag the commit `vX.Y.Z` (for example `v1.4.2`) and push the tag.
+4. The [release workflow](.github/workflows/release.yml) re-runs the verifier, fails if the tag does not match `manifest.json`, and creates or updates the GitHub release with `manifest.json`, `main.js`, and `styles.css` attached. Its body is the matching `CHANGELOG.md` section. Re-run it for an existing tag from the Actions tab (`workflow_dispatch`) if the assets ever need to be republished.
+
+Releases 1.0.0 through 1.4.1 were tagged without the `v` prefix and had their assets attached by hand; BRAT orders either form by semantic version.
 
 ## License
 
