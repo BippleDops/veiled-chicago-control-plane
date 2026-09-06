@@ -26,6 +26,8 @@ const testEntries = [
   "tests/modal-focus.test.ts",
   "tests/plugin-unload.test.ts",
   "tests/review-boundaries.test.ts",
+  "tests/ledger-review-runtime.test.ts",
+  "tests/managed-evidence-runtime.test.ts",
   "tests/session-workflow-runtime.test.ts"
 ];
 

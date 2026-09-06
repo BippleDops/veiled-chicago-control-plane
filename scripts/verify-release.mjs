@@ -179,7 +179,7 @@ const capabilitiesSource = readFileSync("src/capabilities.ts", "utf8");
 const webViewerSource = readFileSync("src/web-viewer.ts", "utf8");
 if (mainSource.includes("findLatestPlayedFallback")) errors.push("src/main.ts retains forbidden latest-played filename inference");
 if (!mainSource.includes("transactionInProgress")) errors.push("src/main.ts is missing the transaction mutex");
-if (!mainSource.includes("targetMatchesBaseline") || !mainSource.includes("contentHash(current)")) {
+if (!mainSource.includes("targetBaselineDifferences") || !mainSource.includes("differences.length > 0") || !mainSource.includes("contentHash(current)")) {
   errors.push("src/main.ts is missing preview-baseline preflight or atomic append verification");
 }
 if (!mainSource.includes("pendingWorkflowModals") || !mainSource.includes("pendingProposalModals")) {

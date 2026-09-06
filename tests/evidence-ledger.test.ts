@@ -18,6 +18,7 @@ import {
   planLedgerAppend,
   resolveFreshApprovedSelection,
   reviewSetHash,
+  rulingExpiryReview,
   serializeLedgerJsonl,
   serializeLedgerRecord,
   sha256Hex,
@@ -197,6 +198,21 @@ for (const status of ["present", "absent", "uncertain"] as const) {
 const temporaryRuling = createEvidenceRecord({ ...multiline, evidenceType: "ruling", authorityMode: "dm-ruling", context: { kind: "ruling", scope: "This scene only", expiry: "End of scene", citedSource: "Explicitly uncited", laterReview: "needed" } });
 assert.equal(temporaryRuling.reviewStatus, "pending");
 assert.equal(temporaryRuling.context?.kind, "ruling");
+for (const [expiry, expected] of [
+  ["expired", "Declared expired"], [" EXPIRED ", "Declared expired"], ["Continuing", "Declared continuing"],
+  ["not expired", "Needs interpretation"], ["expired if the bell rang", "Needs interpretation"],
+  ["End of scene", "Needs interpretation"], ["2020-01-01", "Needs interpretation"], ["unknown", "Needs interpretation"]
+]) {
+  const ruling = createEvidenceRecord({ ...temporaryRuling, context: { kind: "ruling", scope: "This scene only", expiry: expiry!, citedSource: "Fixture source", laterReview: "needed" } });
+  const before = serializeLedgerRecord(ruling);
+  assert.equal(rulingExpiryReview(ruling), expected);
+  assert.ok(evidenceContextSummary(ruling).includes(expiry!));
+  assert.match(evidenceContextSummary(ruling), /no ending event is inferred/);
+  assert.equal(serializeLedgerRecord(ruling), before, "Expiry projection never changes evidence, disposition or fingerprint");
+  assert.equal(ruling.reviewStatus, "pending");
+}
+assert.equal(rulingExpiryReview(createEvidenceRecord({ ...temporaryRuling, context: undefined })), "Needs interpretation");
+assert.equal(rulingExpiryReview(multiline), null);
 assert.match(evidenceContextSummary(temporaryRuling), /This scene only.*End of scene.*Explicitly uncited.*needed.*does not adopt a lasting campaign rule/);
 assert.match(evidenceContextSummary(multiline), /No structured attendance.*do not infer/);
 assert.deepEqual(validateEvidenceRecord(JSON.parse(serializeLedgerRecord(temporaryRuling))), temporaryRuling);

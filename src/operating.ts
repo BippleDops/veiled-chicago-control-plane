@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { parseLedgerJsonl, serializeLedgerRecord, type EvidenceRecord, type CanonProposalRecord } from "./evidence-ledger";
 
 import { MANAGED_NOTE_ROOTS, PROTECTED_CANON_PATHS, VAULT_PATHS } from "./paths";
 
@@ -762,14 +763,29 @@ export function targetMatchesBaseline(
   mtime: number | null,
   size: number | null
 ): boolean {
-  if (baseline.kind !== kind) return false;
-  if (kind !== "file") return contents === null && mtime === null && size === null;
-  return (
-    contents !== null &&
-    baseline.contentHash === contentHash(contents) &&
-    baseline.mtime === mtime &&
-    baseline.size === size
-  );
+  return targetBaselineDifferences(baseline, kind, contents, mtime, size).length === 0;
+}
+
+export function targetBaselineDifferences(
+  baseline: ReviewedTargetBaseline,
+  kind: OperationTargetKind,
+  contents: string | null,
+  mtime: number | null,
+  size: number | null
+): string[] {
+  if (baseline.kind !== kind) return ["target kind"];
+  const differences: string[] = [];
+  if (kind !== "file") {
+    if (contents !== null) differences.push("unexpected content");
+    if (mtime !== null) differences.push("unexpected modification time");
+    if (size !== null) differences.push("unexpected size");
+    return differences;
+  }
+  if (contents === null) differences.push("content unavailable");
+  else if (baseline.contentHash !== contentHash(contents)) differences.push("content");
+  if (baseline.mtime !== mtime) differences.push("modification time");
+  if (baseline.size !== size) differences.push("size");
+  return differences;
 }
 
 export function validateReviewedProposal(proposal: ReviewedMutationProposal): void {
@@ -941,6 +957,94 @@ export function buildManagedNoteProposal(input: ManagedNoteInput): MutationPropo
   };
   validateProposal(proposal);
   return proposal;
+}
+
+export interface SupportingTextSelection {
+  readonly sourcePath: string;
+  readonly sourceText: string;
+  readonly selectedText: string;
+  readonly from: { readonly line: number; readonly ch: number };
+  readonly to: { readonly line: number; readonly ch: number };
+}
+
+export function validateSupportingTextSelection(selection: SupportingTextSelection): void {
+  if (validateManagedWritePath(selection.sourcePath) !== selection.sourcePath) throw new Error("Selected source path must be normalized.");
+  if (new TextEncoder().encode(selection.sourceText).byteLength > 2 * 1024 * 1024 || selection.selectedText.length > 16000) throw new Error("Selected evidence exceeds the source or quote bound.");
+  const lines = selection.sourceText.split("\n");
+  const offset = (position: SupportingTextSelection["from"]): number => {
+    if (!Number.isSafeInteger(position.line) || !Number.isSafeInteger(position.ch) || position.line < 0 || position.ch < 0 || position.line >= lines.length || position.ch > lines[position.line]!.length) throw new Error("Selected source location is outside its exact snapshot.");
+    const value = lines.slice(0, position.line).reduce((sum, line) => sum + line.length + 1, 0) + position.ch;
+    if (value > 0 && /[\uD800-\uDBFF]/u.test(selection.sourceText[value - 1]!) && /[\uDC00-\uDFFF]/u.test(selection.sourceText[value] ?? "")) throw new Error("Selected location splits a Unicode surrogate pair.");
+    return value;
+  };
+  const from = offset(selection.from), to = offset(selection.to);
+  if (from >= to || !selection.selectedText.trim() || selection.sourceText.slice(from, to) !== selection.selectedText) throw new Error("Selected text does not match its exact source range.");
+}
+
+function literalEvidenceBlock(text: string, language = "text"): string {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/gu)].map((match) => match[0].length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}${language}\n${text}\n${fence}\n`;
+}
+
+function managedEvidenceBody(proposal: MutationProposal, heading: string, body: string, sourcePath: string, sourceText: string): MutationProposal {
+  const operation = proposal.operations[0];
+  if (proposal.operations.length !== 1 || operation?.kind !== "create") throw new Error("Managed evidence requires one new candidate note.");
+  const start = operation.contents.indexOf(`## ${heading}\n`);
+  if (start < 0) throw new Error("Managed evidence body heading is unavailable.");
+  const result = { ...proposal, evidenceSources: [{ path: sourcePath, contentHash: contentHash(sourceText) }], operations: [{ ...operation, contents: operation.contents.slice(0, start) + body }] };
+  validateProposal(result);
+  return result;
+}
+
+export function buildSupportingTextProposal(input: {
+  title: string; reviewer: string; selection: SupportingTextSelection; createdDate: string; proposalId: string;
+}): MutationProposal {
+  validateSupportingTextSelection(input.selection);
+  const reviewer = inlineText(input.reviewer, "Capture reviewer");
+  if (!reviewer) throw new Error("Capture reviewer is required.");
+  const { selection } = input;
+  const proposal = buildManagedNoteProposal({ ...input, schemaId: "research", fields: {} });
+  const provenance = { sourcePath: selection.sourcePath, sourceSnapshotSha256: contentHash(selection.sourceText), selectedTextSha256: contentHash(selection.selectedText), locationConvention: "zero-based lines and UTF-16 columns in the exact source snapshot", from: selection.from, to: selection.to, captureReviewer: reviewer, disposition: "pending research evidence; no typed-ledger record or canon promotion" };
+  return managedEvidenceBody(proposal, "Research notes", `## Research notes\n\nExact selected supporting text; it remains untrusted pending evidence.\n\n${literalEvidenceBlock(selection.selectedText)}\n## Evidence and provenance\n\n${literalEvidenceBlock(JSON.stringify(provenance, null, 2), "json")}`, selection.sourcePath, selection.sourceText);
+}
+
+export function selectedManagedEvidenceRecord(jsonl: string, id: string, kind: "evidence"): EvidenceRecord;
+export function selectedManagedEvidenceRecord(jsonl: string, id: string, kind: "proposal"): CanonProposalRecord;
+export function selectedManagedEvidenceRecord(jsonl: string, id: string, kind: "evidence" | "proposal"): EvidenceRecord | CanonProposalRecord {
+  if (new TextEncoder().encode(jsonl).byteLength > 2 * 1024 * 1024) throw new Error("Managed evidence ledger exceeds two MiB.");
+  const records = parseLedgerJsonl(jsonl, { allowedRecordKinds: [kind, "conflict"] });
+  if (records.length > 512) throw new Error("Managed evidence selection exceeds 512 records.");
+  const matches = records.filter((record) => record.recordKind === kind && record.id === id);
+  if (matches.length !== 1) throw new Error("Selected record is missing or has duplicate identity.");
+  for (const record of records) {
+    if (record.recordKind === "conflict" && (record.existingRecordId === id || record.candidateRecordId === id)) throw new Error("Selected record has unresolved ledger conflicts.");
+  }
+  return matches[0] as EvidenceRecord | CanonProposalRecord;
+}
+
+export function buildCaptureCorrectionProposal(input: {
+  title: string; reviewer: string; correction: string; originalId: string; evidenceJsonl: string; createdDate: string; proposalId: string;
+}): MutationProposal {
+  const original = selectedManagedEvidenceRecord(input.evidenceJsonl, input.originalId, "evidence");
+  const reviewer = inlineText(input.reviewer, "Correction reviewer");
+  if (!reviewer || !input.correction.trim() || input.correction.length > 16000) throw new Error("A reviewer and bounded correction wording are required.");
+  const proposal = buildManagedNoteProposal({ ...input, schemaId: "correction", fields: { evidence_source: `${VAULT_PATHS.evidenceLedger} · ${original.id}` } });
+  const provenance = { relation: "reviewed correction proposal", originalEvidenceId: original.id, originalFingerprint: original.fingerprint, originalRecordSha256: contentHash(serializeLedgerRecord(original).slice(0, -1)), originalSource: original.source, originalSourceSnapshotSha256: original.sourceSnapshotHash, originalDisposition: original.disposition, originalReviewStatus: original.reviewStatus, correctionReviewer: reviewer, disposition: "pending correction only; original evidence and receipts are retained" };
+  return managedEvidenceBody(proposal, "Correction proposal", `## Correction proposal\n\n${literalEvidenceBlock(input.correction)}\n## Original captured wording\n\n${literalEvidenceBlock(original.payloadVerbatim)}\n## Evidence and provenance\n\n${literalEvidenceBlock(JSON.stringify(provenance, null, 2), "json")}`, VAULT_PATHS.evidenceLedger, input.evidenceJsonl);
+}
+
+export function buildCandidateSupersessionProposal(input: {
+  title: string; reviewer: string; reason: string; earlierId: string; replacementId: string; proposalJsonl: string; createdDate: string; proposalId: string;
+}): MutationProposal {
+  const earlier = selectedManagedEvidenceRecord(input.proposalJsonl, input.earlierId, "proposal");
+  const replacement = selectedManagedEvidenceRecord(input.proposalJsonl, input.replacementId, "proposal");
+  if (earlier.id === replacement.id || earlier.targetPath !== replacement.targetPath) throw new Error("Supersession requires two different actual candidates for the same owner.");
+  const reviewer = inlineText(input.reviewer, "Supersession reviewer");
+  if (!reviewer || !input.reason.trim() || input.reason.length > 16000) throw new Error("A reviewer and bounded supersession reason are required.");
+  const proposal = buildManagedNoteProposal({ ...input, schemaId: "correction", fields: { evidence_source: `${VAULT_PATHS.proposalLedger} · ${earlier.id} → ${replacement.id}`, affected_owner: earlier.targetPath } });
+  const provenance = { relation: "reviewed candidate supersession proposal", earlierCandidateId: earlier.id, earlierFingerprint: earlier.fingerprint, replacementCandidateId: replacement.id, replacementFingerprint: replacement.fingerprint, targetPath: earlier.targetPath, reviewer, disposition: "both typed candidates remain pending; this note approves only the replacement relation, not canon or a machine-enforced queue status" };
+  return managedEvidenceBody(proposal, "Correction proposal", `## Correction proposal\n\nExplicit replacement relation; no similarity inference or deletion.\n\n${literalEvidenceBlock(input.reason)}\n## Earlier candidate ${earlier.id}\n\n${literalEvidenceBlock(earlier.exactDiff)}\n## Replacement candidate ${replacement.id}\n\n${literalEvidenceBlock(replacement.exactDiff)}\n## Evidence and provenance\n\n${literalEvidenceBlock(JSON.stringify(provenance, null, 2), "json")}`, VAULT_PATHS.proposalLedger, input.proposalJsonl);
 }
 
 function sessionFrontmatter(title: string, date: string, tags: readonly string[]): string {

@@ -452,11 +452,22 @@ export function validateEvidenceContext(value: unknown, evidenceType: EvidenceTy
   fail("Attendance context requires table-fact evidence; ruling context requires ruling evidence.");
 }
 
+export function rulingExpiryReview(record: EvidenceRecord): "Declared expired" | "Declared continuing" | "Needs interpretation" | null {
+  if (record.evidenceType !== "ruling") return null;
+  if (!record.context) return "Needs interpretation";
+  const context = validateEvidenceContext(record.context, record.evidenceType);
+  if (context.kind !== "ruling") return "Needs interpretation";
+  const declaration = context.expiry.trim().toLowerCase();
+  if (declaration === "expired") return "Declared expired";
+  if (declaration === "continuing") return "Declared continuing";
+  return "Needs interpretation";
+}
+
 export function evidenceContextSummary(record: EvidenceRecord): string {
   if (!record.context) return "No structured attendance or ruling context was recorded; do not infer it.";
   const context = validateEvidenceContext(record.context, record.evidenceType);
   if (context.kind === "attendance") return `Attendance: ${context.participant} — ${context.status}. Observation source: ${context.observationSource}. Applies only to ${record.sessionOrConcern}; uncertainty remains unresolved.`;
-  return `Ruling scope: ${context.scope}. Expiry / ending condition: ${context.expiry}. Cited source: ${context.citedSource}. Later review: ${context.laterReview}. This does not adopt a lasting campaign rule.`;
+  return `Ruling scope: ${context.scope}. Expiry / ending condition: ${context.expiry}. Expiry review: ${rulingExpiryReview(record)}; no ending event is inferred. Cited source: ${context.citedSource}. Later review: ${context.laterReview}. This does not adopt a lasting campaign rule.`;
 }
 
 function reviewDisposition(status: FinalReviewStatus): EvidenceReviewRecord["disposition"] {

@@ -299,11 +299,21 @@ function validateEvidenceContext(value, evidenceType) {
   }
   fail("Attendance context requires table-fact evidence; ruling context requires ruling evidence.");
 }
+function rulingExpiryReview(record) {
+  if (record.evidenceType !== "ruling") return null;
+  if (!record.context) return "Needs interpretation";
+  const context = validateEvidenceContext(record.context, record.evidenceType);
+  if (context.kind !== "ruling") return "Needs interpretation";
+  const declaration = context.expiry.trim().toLowerCase();
+  if (declaration === "expired") return "Declared expired";
+  if (declaration === "continuing") return "Declared continuing";
+  return "Needs interpretation";
+}
 function evidenceContextSummary(record) {
   if (!record.context) return "No structured attendance or ruling context was recorded; do not infer it.";
   const context = validateEvidenceContext(record.context, record.evidenceType);
   if (context.kind === "attendance") return `Attendance: ${context.participant} \u2014 ${context.status}. Observation source: ${context.observationSource}. Applies only to ${record.sessionOrConcern}; uncertainty remains unresolved.`;
-  return `Ruling scope: ${context.scope}. Expiry / ending condition: ${context.expiry}. Cited source: ${context.citedSource}. Later review: ${context.laterReview}. This does not adopt a lasting campaign rule.`;
+  return `Ruling scope: ${context.scope}. Expiry / ending condition: ${context.expiry}. Expiry review: ${rulingExpiryReview(record)}; no ending event is inferred. Cited source: ${context.citedSource}. Later review: ${context.laterReview}. This does not adopt a lasting campaign rule.`;
 }
 function reviewDisposition(status) {
   switch (status) {
@@ -4187,10 +4197,20 @@ function buildTargetBaseline(pathValue, kind, contents, mtime, size) {
   }
   return { path, kind, contentHash: null, mtime: null, size: null };
 }
-function targetMatchesBaseline(baseline, kind, contents, mtime, size) {
-  if (baseline.kind !== kind) return false;
-  if (kind !== "file") return contents === null && mtime === null && size === null;
-  return contents !== null && baseline.contentHash === contentHash(contents) && baseline.mtime === mtime && baseline.size === size;
+function targetBaselineDifferences(baseline, kind, contents, mtime, size) {
+  if (baseline.kind !== kind) return ["target kind"];
+  const differences = [];
+  if (kind !== "file") {
+    if (contents !== null) differences.push("unexpected content");
+    if (mtime !== null) differences.push("unexpected modification time");
+    if (size !== null) differences.push("unexpected size");
+    return differences;
+  }
+  if (contents === null) differences.push("content unavailable");
+  else if (baseline.contentHash !== contentHash(contents)) differences.push("content");
+  if (baseline.mtime !== mtime) differences.push("modification time");
+  if (baseline.size !== size) differences.push("size");
+  return differences;
 }
 function validateReviewedProposal(proposal) {
   validateProposal(proposal);
@@ -4352,6 +4372,103 @@ function buildManagedNoteProposal(input) {
   };
   validateProposal(proposal);
   return proposal;
+}
+function validateSupportingTextSelection(selection) {
+  if (validateManagedWritePath(selection.sourcePath) !== selection.sourcePath) throw new Error("Selected source path must be normalized.");
+  if (new TextEncoder().encode(selection.sourceText).byteLength > 2 * 1024 * 1024 || selection.selectedText.length > 16e3) throw new Error("Selected evidence exceeds the source or quote bound.");
+  const lines = selection.sourceText.split("\n");
+  const offset = (position) => {
+    if (!Number.isSafeInteger(position.line) || !Number.isSafeInteger(position.ch) || position.line < 0 || position.ch < 0 || position.line >= lines.length || position.ch > lines[position.line].length) throw new Error("Selected source location is outside its exact snapshot.");
+    const value = lines.slice(0, position.line).reduce((sum, line) => sum + line.length + 1, 0) + position.ch;
+    if (value > 0 && /[\uD800-\uDBFF]/u.test(selection.sourceText[value - 1]) && /[\uDC00-\uDFFF]/u.test(selection.sourceText[value] ?? "")) throw new Error("Selected location splits a Unicode surrogate pair.");
+    return value;
+  };
+  const from = offset(selection.from), to = offset(selection.to);
+  if (from >= to || !selection.selectedText.trim() || selection.sourceText.slice(from, to) !== selection.selectedText) throw new Error("Selected text does not match its exact source range.");
+}
+function literalEvidenceBlock(text, language = "text") {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/gu)].map((match) => match[0].length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}${language}
+${text}
+${fence}
+`;
+}
+function managedEvidenceBody(proposal, heading, body, sourcePath, sourceText) {
+  const operation = proposal.operations[0];
+  if (proposal.operations.length !== 1 || operation?.kind !== "create") throw new Error("Managed evidence requires one new candidate note.");
+  const start = operation.contents.indexOf(`## ${heading}
+`);
+  if (start < 0) throw new Error("Managed evidence body heading is unavailable.");
+  const result = { ...proposal, evidenceSources: [{ path: sourcePath, contentHash: contentHash(sourceText) }], operations: [{ ...operation, contents: operation.contents.slice(0, start) + body }] };
+  validateProposal(result);
+  return result;
+}
+function buildSupportingTextProposal(input) {
+  validateSupportingTextSelection(input.selection);
+  const reviewer = inlineText(input.reviewer, "Capture reviewer");
+  if (!reviewer) throw new Error("Capture reviewer is required.");
+  const { selection } = input;
+  const proposal = buildManagedNoteProposal({ ...input, schemaId: "research", fields: {} });
+  const provenance = { sourcePath: selection.sourcePath, sourceSnapshotSha256: contentHash(selection.sourceText), selectedTextSha256: contentHash(selection.selectedText), locationConvention: "zero-based lines and UTF-16 columns in the exact source snapshot", from: selection.from, to: selection.to, captureReviewer: reviewer, disposition: "pending research evidence; no typed-ledger record or canon promotion" };
+  return managedEvidenceBody(proposal, "Research notes", `## Research notes
+
+Exact selected supporting text; it remains untrusted pending evidence.
+
+${literalEvidenceBlock(selection.selectedText)}
+## Evidence and provenance
+
+${literalEvidenceBlock(JSON.stringify(provenance, null, 2), "json")}`, selection.sourcePath, selection.sourceText);
+}
+function selectedManagedEvidenceRecord(jsonl, id, kind) {
+  if (new TextEncoder().encode(jsonl).byteLength > 2 * 1024 * 1024) throw new Error("Managed evidence ledger exceeds two MiB.");
+  const records = parseLedgerJsonl(jsonl, { allowedRecordKinds: [kind, "conflict"] });
+  if (records.length > 512) throw new Error("Managed evidence selection exceeds 512 records.");
+  const matches = records.filter((record) => record.recordKind === kind && record.id === id);
+  if (matches.length !== 1) throw new Error("Selected record is missing or has duplicate identity.");
+  for (const record of records) {
+    if (record.recordKind === "conflict" && (record.existingRecordId === id || record.candidateRecordId === id)) throw new Error("Selected record has unresolved ledger conflicts.");
+  }
+  return matches[0];
+}
+function buildCaptureCorrectionProposal(input) {
+  const original = selectedManagedEvidenceRecord(input.evidenceJsonl, input.originalId, "evidence");
+  const reviewer = inlineText(input.reviewer, "Correction reviewer");
+  if (!reviewer || !input.correction.trim() || input.correction.length > 16e3) throw new Error("A reviewer and bounded correction wording are required.");
+  const proposal = buildManagedNoteProposal({ ...input, schemaId: "correction", fields: { evidence_source: `${VAULT_PATHS.evidenceLedger} \xB7 ${original.id}` } });
+  const provenance = { relation: "reviewed correction proposal", originalEvidenceId: original.id, originalFingerprint: original.fingerprint, originalRecordSha256: contentHash(serializeLedgerRecord(original).slice(0, -1)), originalSource: original.source, originalSourceSnapshotSha256: original.sourceSnapshotHash, originalDisposition: original.disposition, originalReviewStatus: original.reviewStatus, correctionReviewer: reviewer, disposition: "pending correction only; original evidence and receipts are retained" };
+  return managedEvidenceBody(proposal, "Correction proposal", `## Correction proposal
+
+${literalEvidenceBlock(input.correction)}
+## Original captured wording
+
+${literalEvidenceBlock(original.payloadVerbatim)}
+## Evidence and provenance
+
+${literalEvidenceBlock(JSON.stringify(provenance, null, 2), "json")}`, VAULT_PATHS.evidenceLedger, input.evidenceJsonl);
+}
+function buildCandidateSupersessionProposal(input) {
+  const earlier = selectedManagedEvidenceRecord(input.proposalJsonl, input.earlierId, "proposal");
+  const replacement = selectedManagedEvidenceRecord(input.proposalJsonl, input.replacementId, "proposal");
+  if (earlier.id === replacement.id || earlier.targetPath !== replacement.targetPath) throw new Error("Supersession requires two different actual candidates for the same owner.");
+  const reviewer = inlineText(input.reviewer, "Supersession reviewer");
+  if (!reviewer || !input.reason.trim() || input.reason.length > 16e3) throw new Error("A reviewer and bounded supersession reason are required.");
+  const proposal = buildManagedNoteProposal({ ...input, schemaId: "correction", fields: { evidence_source: `${VAULT_PATHS.proposalLedger} \xB7 ${earlier.id} \u2192 ${replacement.id}`, affected_owner: earlier.targetPath } });
+  const provenance = { relation: "reviewed candidate supersession proposal", earlierCandidateId: earlier.id, earlierFingerprint: earlier.fingerprint, replacementCandidateId: replacement.id, replacementFingerprint: replacement.fingerprint, targetPath: earlier.targetPath, reviewer, disposition: "both typed candidates remain pending; this note approves only the replacement relation, not canon or a machine-enforced queue status" };
+  return managedEvidenceBody(proposal, "Correction proposal", `## Correction proposal
+
+Explicit replacement relation; no similarity inference or deletion.
+
+${literalEvidenceBlock(input.reason)}
+## Earlier candidate ${earlier.id}
+
+${literalEvidenceBlock(earlier.exactDiff)}
+## Replacement candidate ${replacement.id}
+
+${literalEvidenceBlock(replacement.exactDiff)}
+## Evidence and provenance
+
+${literalEvidenceBlock(JSON.stringify(provenance, null, 2), "json")}`, VAULT_PATHS.proposalLedger, input.proposalJsonl);
 }
 function sessionFrontmatter(title, date, tags) {
   return frontmatter({
@@ -9736,10 +9853,17 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
     }
   }
   openManagedNoteWizard() {
+    const editorView = this.app.workspace.getActiveViewOfType(import_obsidian3.MarkdownView);
+    let selection = null;
+    let selectionError = null;
+    if (editorView?.file && editorView.editor.getSelection()) {
+      if (editorView.file.stat.size > 2 * 1024 * 1024) selectionError = "Selected source exceeds two MiB.";
+      else selection = { sourcePath: editorView.file.path, sourceText: editorView.editor.getValue(), selectedText: editorView.editor.getSelection(), from: { ...editorView.editor.getCursor("from") }, to: { ...editorView.editor.getCursor("to") } };
+    }
     const options = Object.fromEntries(MANAGED_NOTE_SCHEMAS.map((schema) => [schema.id, schema.title]));
     this.openWorkflowModal(
       "Create managed note",
-      "Choose a schema and title. A second step collects required fields before an exact proposal is shown.",
+      `Choose a schema and title. Research preserves text selected before opening this wizard${selection ? "; a source selection is ready" : "; no source selection is active"}. Continuity correction can bind an original capture or an explicit candidate replacement. Every result remains pending review material.`,
       [
         { id: "schema", label: "Note type", type: "select", required: true, value: MANAGED_NOTE_SCHEMAS[0]?.id, options },
         { id: "title", label: "Title", type: "text", required: true, placeholder: "Canonical display title" }
@@ -9750,6 +9874,27 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         const title = stringValue(values, "title");
         const schema = MANAGED_NOTE_SCHEMAS.find((candidate) => candidate.id === schemaId);
         if (!schema) throw new Error("The selected note schema is unavailable.");
+        if (schemaId === "research" && selectionError) throw new Error(selectionError);
+        if (schemaId === "research" && selection && editorView) {
+          validateSupportingTextSelection(selection);
+          this.openSupportingTextReview(title, selection, editorView);
+          return;
+        }
+        if (schemaId === "correction") {
+          let dismissed = false;
+          this.openWorkflowModal(
+            "Continuity correction",
+            "Choose an explicit record relation. The new note does not rewrite evidence, change typed candidate status, or promote canon.",
+            [{ id: "relation", label: "Relation", type: "select", required: true, value: "capture", options: { capture: "Amend an original capture", supersession: "Record an explicit candidate replacement" } }],
+            "Choose records",
+            (values2) => this.openManagedRecordRelation(title, stringValue(values2, "relation"), () => dismissed),
+            void 0,
+            () => {
+              dismissed = true;
+            }
+          );
+          return;
+        }
         window.setTimeout(() => {
           if (this.unloading) return;
           this.openWorkflowModal(
@@ -9778,6 +9923,78 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
             }
           );
         }, 0);
+      }
+    );
+  }
+  openSupportingTextReview(title, selection, editorView) {
+    let dismissed = false;
+    const checkEditor = () => {
+      if (this.unloading) throw new Error("The Control Plane unloaded before source review.");
+      if (editorView.file?.path !== selection.sourcePath || editorView.editor.getValue() !== selection.sourceText) throw new Error("The selected editor source changed. Save it and capture a fresh selection.");
+    };
+    const check = async () => {
+      checkEditor();
+      const source = this.fileAt(selection.sourcePath);
+      if (!source || await this.app.vault.read(source) !== selection.sourceText) throw new Error("The selected source is unsaved, missing or changed. Save it and capture a fresh selection.");
+      checkEditor();
+      validateSupportingTextSelection(selection);
+    };
+    this.openWorkflowModal(
+      "Review selected supporting text",
+      "The exact selection, source identity and original UTF-16 range will be preserved in a pending Research note. Source and editor bytes are checked again before execution.",
+      [
+        { id: "selection", label: "Exact selected wording", type: "textarea", value: selection.selectedText, readOnly: true },
+        { id: "reviewer", label: "Capture reviewer", type: "text", required: true }
+      ],
+      "Review research note",
+      async (values) => {
+        await check();
+        if (dismissed || this.unloading) return;
+        const proposal = buildSupportingTextProposal({ title, reviewer: stringValue(values, "reviewer"), selection, createdDate: this.today(), proposalId: this.proposalId("source-selection") });
+        this.reviewProposal(proposal, check, void 0, checkEditor);
+      },
+      void 0,
+      () => {
+        dismissed = true;
+      }
+    );
+  }
+  async openManagedRecordRelation(title, relation, cancelled = () => false) {
+    if (this.unloading || cancelled()) return;
+    if (relation !== "capture" && relation !== "supersession") throw new Error("Choose an explicit correction relation.");
+    const ledgerPath = relation === "capture" ? VAULT_PATHS.evidenceLedger : VAULT_PATHS.proposalLedger;
+    const file = this.fileAt(ledgerPath);
+    if (!file || file.stat.size > 2 * 1024 * 1024) throw new Error("The required record ledger is missing or exceeds two MiB.");
+    const snapshot = await this.readOptionalLedger(ledgerPath);
+    if (this.unloading || cancelled()) return;
+    if (!snapshot || new TextEncoder().encode(snapshot).byteLength > 2 * 1024 * 1024) throw new Error("The required record ledger is empty or exceeds two MiB.");
+    const kind = relation === "capture" ? "evidence" : "proposal";
+    const all = parseLedgerJsonl(snapshot, { allowedRecordKinds: [kind, "conflict"] });
+    if (all.length > 512) throw new Error("Record selection exceeds 512 records.");
+    const records = all.filter((record) => record.recordKind === kind);
+    const options = Object.fromEntries([["", "Choose an exact record ID"], ...records.map((record) => [record.id, `${record.id} \xB7 ${record.recordKind === "evidence" ? record.sessionOrConcern : record.recordKind === "proposal" ? record.targetPath : ""}`])]);
+    if (!records.length) throw new Error("No records are available for this relation.");
+    const check = async () => {
+      if (this.unloading || await this.readOptionalLedger(ledgerPath) !== snapshot) throw new Error("The record ledger changed after selection. Reopen the relation review.");
+      if (this.unloading) throw new Error("The Control Plane unloaded during relation review.");
+    };
+    const recordFields = relation === "capture" ? [{ id: "originalId", label: "Original evidence ID", type: "select", required: true, value: "", options }, { id: "wording", label: "Correction wording", type: "textarea", required: true }] : [{ id: "earlierId", label: "Earlier candidate ID", type: "select", required: true, value: "", options }, { id: "replacementId", label: "Replacement candidate ID", type: "select", required: true, value: "", options }, { id: "wording", label: "Reason for replacement", type: "textarea", required: true }];
+    let dismissed = false;
+    this.openWorkflowModal(
+      relation === "capture" ? "Amend an original capture" : "Record explicit candidate supersession",
+      "Choose actual immutable record identities. The exact proposal shows original wording or both candidate diffs, fingerprints and reviewer provenance. This creates one pending correction note; existing ledgers and receipts remain intact.",
+      [...recordFields, { id: "reviewer", label: "Relation reviewer", type: "text", required: true }],
+      "Review correction note",
+      async (values) => {
+        await check();
+        if (dismissed || this.unloading) return;
+        const common = { title, reviewer: stringValue(values, "reviewer"), createdDate: this.today(), proposalId: this.proposalId("record-relation") };
+        const proposal = relation === "capture" ? buildCaptureCorrectionProposal({ ...common, correction: stringValue(values, "wording"), originalId: stringValue(values, "originalId"), evidenceJsonl: snapshot }) : buildCandidateSupersessionProposal({ ...common, reason: stringValue(values, "wording"), earlierId: stringValue(values, "earlierId"), replacementId: stringValue(values, "replacementId"), proposalJsonl: snapshot });
+        this.reviewProposal(proposal, check);
+      },
+      void 0,
+      () => {
+        dismissed = true;
       }
     );
   }
@@ -10024,7 +10241,8 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       evidenceRecords.map((record) => {
         const latest = [...reviews].reverse().find((review) => review.evidenceId === record.id);
         const status = latest?.reviewStatus ?? "pending";
-        return [record.id, `${record.sessionOrConcern} \xB7 ${record.id} \xB7 ${record.authorityMode} \xB7 ${status} \xB7 ${record.payloadVerbatim.slice(0, 72)}`];
+        const expiry = rulingExpiryReview(record);
+        return [record.id, `${record.sessionOrConcern} \xB7 ${record.id} \xB7 ${record.authorityMode} \xB7 ${status}${expiry ? ` \xB7 Expiry: ${expiry}` : ""} \xB7 ${record.payloadVerbatim.slice(0, 72)}`];
       })
     );
     this.openWorkflowModal(
@@ -10387,15 +10605,16 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
       "Capture live event",
       "Events enter the append-only table log as sourced candidates. They do not update canonical owners.",
       [
-        { id: "actor", label: "Actor", type: "text", required: true },
-        { id: "event", label: "Action or statement", type: "textarea", required: true },
+        { id: "actor", label: "Actor / speaker", type: "text", required: true },
+        { id: "event", label: "Observed action or attributed statement", type: "textarea", required: true, description: "For a statement, preserve who said it and their wording. Hearing a claim does not establish the claimed outcome." },
         { id: "evidence", label: "Witnesses / evidence", type: "text", required: false, placeholder: "Unknown is allowed" },
         {
           id: "status",
           label: "Evidence status",
           type: "select",
           required: true,
-          value: "confirmed",
+          description: "Keep an unverified assertion Unknown even when the speaker was heard. Confirm an outcome only when its supporting evidence establishes it.",
+          value: "unknown",
           options: { confirmed: "Confirmed", contested: "Contested", unknown: "Unknown" }
         },
         {
@@ -11497,7 +11716,7 @@ ${file.stat.mtime}`);
     if (!active) throw new Error("Select an explicit active session room first.");
     return active;
   }
-  reviewProposal(proposal, beforeExecute, afterExecute) {
+  reviewProposal(proposal, beforeExecute, afterExecute, beforeWrite) {
     if (this.unloading) return;
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal;
@@ -11506,7 +11725,7 @@ ${file.stat.mtime}`);
       proposal,
       async (reviewed) => {
         await beforeExecute?.();
-        await this.executeReviewedProposal(reviewed);
+        await this.executeReviewedProposal(reviewed, beforeWrite);
         if (this.unloading) return;
         await afterExecute?.();
       },
@@ -11661,8 +11880,9 @@ ${file.stat.mtime}`);
         const contents = target instanceof import_obsidian3.TFile ? await this.app.vault.read(target) : null;
         const mtime = target instanceof import_obsidian3.TFile ? target.stat.mtime : null;
         const size = target instanceof import_obsidian3.TFile ? target.stat.size : null;
-        if (!targetMatchesBaseline(baseline, targetKind, contents, mtime, size)) {
-          throw new Error(`Target changed after preview: ${operation.path}`);
+        const differences = targetBaselineDifferences(baseline, targetKind, contents, mtime, size);
+        if (differences.length > 0) {
+          throw new Error(`Target changed after preview: ${operation.path} (${differences.join(", ")})`);
         }
         return { operation, baseline, mode: resolveOperationMode(operation, baseline.kind) };
       }));
@@ -11740,8 +11960,9 @@ ${file.stat.mtime}`);
       const source = this.app.vault.getAbstractFileByPath(baseline.path);
       if (!(source instanceof import_obsidian3.TFile)) throw new Error(`Reviewed evidence source is no longer a file: ${baseline.path}`);
       const contents = await this.app.vault.read(source);
-      if (!targetMatchesBaseline(baseline, "file", contents, source.stat.mtime, source.stat.size)) {
-        throw new Error(`Evidence source changed after preview: ${baseline.path}`);
+      const differences = targetBaselineDifferences(baseline, "file", contents, source.stat.mtime, source.stat.size);
+      if (differences.length > 0) {
+        throw new Error(`Evidence source changed after preview: ${baseline.path} (${differences.join(", ")})`);
       }
     }
   }

@@ -75,6 +75,10 @@ import {
   buildDeclarationSelectionProposal,
   buildEventProposal,
   buildManagedNoteProposal,
+  buildSupportingTextProposal,
+  buildCaptureCorrectionProposal,
+  buildCandidateSupersessionProposal,
+  validateSupportingTextSelection,
   buildQuickCaptureProposal,
   buildRunProposal,
   buildSessionRoomProposal,
@@ -92,20 +96,22 @@ import {
   parseExplicitNextSession,
   parsePlayerDeclarations,
   resolveOperationMode,
-  targetMatchesBaseline,
+  targetBaselineDifferences,
   validateProposal,
   validateControlResult,
   validateReviewedProposal,
   type ControlResult,
   type ContextProfileId,
   type MutationProposal,
-  type ReviewedMutationProposal
+  type ReviewedMutationProposal,
+  type SupportingTextSelection
 } from "./operating";
 import {
   createCanonProposalRecord,
   createEvidenceRecord,
   createMutationReceiptRecord,
   evidenceContextSummary,
+  rulingExpiryReview,
   evidenceSourceIdentity,
   parseLedgerJsonl,
   serializeLedgerRecord,
@@ -2972,10 +2978,17 @@ export default class VeiledChicagoControlPlane extends Plugin {
   }
 
   private openManagedNoteWizard(): void {
+    const editorView = this.app.workspace.getActiveViewOfType(MarkdownView);
+    let selection: SupportingTextSelection | null = null;
+    let selectionError: string | null = null;
+    if (editorView?.file && editorView.editor.getSelection()) {
+      if (editorView.file.stat.size > 2 * 1024 * 1024) selectionError = "Selected source exceeds two MiB.";
+      else selection = { sourcePath: editorView.file.path, sourceText: editorView.editor.getValue(), selectedText: editorView.editor.getSelection(), from: { ...editorView.editor.getCursor("from") }, to: { ...editorView.editor.getCursor("to") } };
+    }
     const options = Object.fromEntries(MANAGED_NOTE_SCHEMAS.map((schema) => [schema.id, schema.title]));
     this.openWorkflowModal(
       "Create managed note",
-      "Choose a schema and title. A second step collects required fields before an exact proposal is shown.",
+      `Choose a schema and title. Research preserves text selected before opening this wizard${selection ? "; a source selection is ready" : "; no source selection is active"}. Continuity correction can bind an original capture or an explicit candidate replacement. Every result remains pending review material.`,
       [
         { id: "schema", label: "Note type", type: "select", required: true, value: MANAGED_NOTE_SCHEMAS[0]?.id, options },
         { id: "title", label: "Title", type: "text", required: true, placeholder: "Canonical display title" }
@@ -2986,6 +2999,19 @@ export default class VeiledChicagoControlPlane extends Plugin {
         const title = stringValue(values, "title");
         const schema = MANAGED_NOTE_SCHEMAS.find((candidate) => candidate.id === schemaId);
         if (!schema) throw new Error("The selected note schema is unavailable.");
+        if (schemaId === "research" && selectionError) throw new Error(selectionError);
+        if (schemaId === "research" && selection && editorView) {
+          validateSupportingTextSelection(selection);
+          this.openSupportingTextReview(title, selection, editorView);
+          return;
+        }
+        if (schemaId === "correction") {
+          let dismissed = false;
+          this.openWorkflowModal("Continuity correction", "Choose an explicit record relation. The new note does not rewrite evidence, change typed candidate status, or promote canon.",
+            [{ id: "relation", label: "Relation", type: "select", required: true, value: "capture", options: { capture: "Amend an original capture", supersession: "Record an explicit candidate replacement" } }],
+            "Choose records", (values) => this.openManagedRecordRelation(title, stringValue(values, "relation"), () => dismissed), undefined, () => { dismissed = true; });
+          return;
+        }
         window.setTimeout(() => {
           if (this.unloading) return;
           this.openWorkflowModal(
@@ -3016,6 +3042,65 @@ export default class VeiledChicagoControlPlane extends Plugin {
         }, 0);
       }
     );
+  }
+
+  private openSupportingTextReview(title: string, selection: SupportingTextSelection, editorView: MarkdownView): void {
+    let dismissed = false;
+    const checkEditor = (): void => {
+      if (this.unloading) throw new Error("The Control Plane unloaded before source review.");
+      if (editorView.file?.path !== selection.sourcePath || editorView.editor.getValue() !== selection.sourceText) throw new Error("The selected editor source changed. Save it and capture a fresh selection.");
+    };
+    const check = async (): Promise<void> => {
+      checkEditor();
+      const source = this.fileAt(selection.sourcePath);
+      if (!source || await this.app.vault.read(source) !== selection.sourceText) throw new Error("The selected source is unsaved, missing or changed. Save it and capture a fresh selection.");
+      checkEditor();
+      validateSupportingTextSelection(selection);
+    };
+    this.openWorkflowModal("Review selected supporting text", "The exact selection, source identity and original UTF-16 range will be preserved in a pending Research note. Source and editor bytes are checked again before execution.",
+      [{ id: "selection", label: "Exact selected wording", type: "textarea", value: selection.selectedText, readOnly: true },
+        { id: "reviewer", label: "Capture reviewer", type: "text", required: true }], "Review research note", async (values) => {
+        await check();
+        if (dismissed || this.unloading) return;
+        const proposal = buildSupportingTextProposal({ title, reviewer: stringValue(values, "reviewer"), selection, createdDate: this.today(), proposalId: this.proposalId("source-selection") });
+        this.reviewProposal(proposal, check, undefined, checkEditor);
+      }, undefined, () => { dismissed = true; });
+  }
+
+  private async openManagedRecordRelation(title: string, relation: string, cancelled: () => boolean = () => false): Promise<void> {
+    if (this.unloading || cancelled()) return;
+    if (relation !== "capture" && relation !== "supersession") throw new Error("Choose an explicit correction relation.");
+    const ledgerPath = relation === "capture" ? VAULT_PATHS.evidenceLedger : VAULT_PATHS.proposalLedger;
+    const file = this.fileAt(ledgerPath);
+    if (!file || file.stat.size > 2 * 1024 * 1024) throw new Error("The required record ledger is missing or exceeds two MiB.");
+    const snapshot = await this.readOptionalLedger(ledgerPath);
+    if (this.unloading || cancelled()) return;
+    if (!snapshot || new TextEncoder().encode(snapshot).byteLength > 2 * 1024 * 1024) throw new Error("The required record ledger is empty or exceeds two MiB.");
+    const kind = relation === "capture" ? "evidence" : "proposal";
+    const all = parseLedgerJsonl(snapshot, { allowedRecordKinds: [kind, "conflict"] });
+    if (all.length > 512) throw new Error("Record selection exceeds 512 records.");
+    const records = all.filter((record) => record.recordKind === kind);
+    const options = Object.fromEntries([["", "Choose an exact record ID"], ...records.map((record) => [record.id, `${record.id} · ${record.recordKind === "evidence" ? record.sessionOrConcern : record.recordKind === "proposal" ? record.targetPath : ""}`])]);
+    if (!records.length) throw new Error("No records are available for this relation.");
+    const check = async (): Promise<void> => {
+      if (this.unloading || await this.readOptionalLedger(ledgerPath) !== snapshot) throw new Error("The record ledger changed after selection. Reopen the relation review.");
+      if (this.unloading) throw new Error("The Control Plane unloaded during relation review.");
+    };
+    const recordFields: WorkflowField[] = relation === "capture"
+      ? [{ id: "originalId", label: "Original evidence ID", type: "select", required: true, value: "", options }, { id: "wording", label: "Correction wording", type: "textarea", required: true }]
+      : [{ id: "earlierId", label: "Earlier candidate ID", type: "select", required: true, value: "", options }, { id: "replacementId", label: "Replacement candidate ID", type: "select", required: true, value: "", options }, { id: "wording", label: "Reason for replacement", type: "textarea", required: true }];
+    let dismissed = false;
+    this.openWorkflowModal(relation === "capture" ? "Amend an original capture" : "Record explicit candidate supersession",
+      "Choose actual immutable record identities. The exact proposal shows original wording or both candidate diffs, fingerprints and reviewer provenance. This creates one pending correction note; existing ledgers and receipts remain intact.",
+      [...recordFields, { id: "reviewer", label: "Relation reviewer", type: "text", required: true }], "Review correction note", async (values) => {
+        await check();
+        if (dismissed || this.unloading) return;
+        const common = { title, reviewer: stringValue(values, "reviewer"), createdDate: this.today(), proposalId: this.proposalId("record-relation") };
+        const proposal = relation === "capture"
+          ? buildCaptureCorrectionProposal({ ...common, correction: stringValue(values, "wording"), originalId: stringValue(values, "originalId"), evidenceJsonl: snapshot })
+          : buildCandidateSupersessionProposal({ ...common, reason: stringValue(values, "wording"), earlierId: stringValue(values, "earlierId"), replacementId: stringValue(values, "replacementId"), proposalJsonl: snapshot });
+        this.reviewProposal(proposal, check);
+      }, undefined, () => { dismissed = true; });
   }
 
   private openQuickCapture(): void {
@@ -3263,7 +3348,8 @@ export default class VeiledChicagoControlPlane extends Plugin {
       evidenceRecords.map((record) => {
         const latest = [...reviews].reverse().find((review) => review.evidenceId === record.id);
         const status = latest?.reviewStatus ?? "pending";
-        return [record.id, `${record.sessionOrConcern} · ${record.id} · ${record.authorityMode} · ${status} · ${record.payloadVerbatim.slice(0, 72)}`];
+        const expiry = rulingExpiryReview(record);
+        return [record.id, `${record.sessionOrConcern} · ${record.id} · ${record.authorityMode} · ${status}${expiry ? ` · Expiry: ${expiry}` : ""} · ${record.payloadVerbatim.slice(0, 72)}`];
       })
     );
     this.openWorkflowModal(
@@ -3630,15 +3716,16 @@ export default class VeiledChicagoControlPlane extends Plugin {
       "Capture live event",
       "Events enter the append-only table log as sourced candidates. They do not update canonical owners.",
       [
-        { id: "actor", label: "Actor", type: "text", required: true },
-        { id: "event", label: "Action or statement", type: "textarea", required: true },
+        { id: "actor", label: "Actor / speaker", type: "text", required: true },
+        { id: "event", label: "Observed action or attributed statement", type: "textarea", required: true, description: "For a statement, preserve who said it and their wording. Hearing a claim does not establish the claimed outcome." },
         { id: "evidence", label: "Witnesses / evidence", type: "text", required: false, placeholder: "Unknown is allowed" },
         {
           id: "status",
           label: "Evidence status",
           type: "select",
           required: true,
-          value: "confirmed",
+          description: "Keep an unverified assertion Unknown even when the speaker was heard. Confirm an outcome only when its supporting evidence establishes it.",
+          value: "unknown",
           options: { confirmed: "Confirmed", contested: "Contested", unknown: "Unknown" }
         },
         {
@@ -4793,7 +4880,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
     return active;
   }
 
-  private reviewProposal(proposal: MutationProposal, beforeExecute?: () => Promise<void>, afterExecute?: () => Promise<void>): void {
+  private reviewProposal(proposal: MutationProposal, beforeExecute?: () => Promise<void>, afterExecute?: () => Promise<void>, beforeWrite?: () => void): void {
     if (this.unloading) return;
     const focusOpener = this.modalChainOpener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     let modal: ProposalReviewModal;
@@ -4802,7 +4889,7 @@ export default class VeiledChicagoControlPlane extends Plugin {
       proposal,
       async (reviewed) => {
         await beforeExecute?.();
-        await this.executeReviewedProposal(reviewed);
+        await this.executeReviewedProposal(reviewed, beforeWrite);
         if (this.unloading) return;
         await afterExecute?.();
       },
@@ -4976,8 +5063,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
         const contents = target instanceof TFile ? await this.app.vault.read(target) : null;
         const mtime = target instanceof TFile ? target.stat.mtime : null;
         const size = target instanceof TFile ? target.stat.size : null;
-        if (!targetMatchesBaseline(baseline, targetKind, contents, mtime, size)) {
-          throw new Error(`Target changed after preview: ${operation.path}`);
+        const differences = targetBaselineDifferences(baseline, targetKind, contents, mtime, size);
+        if (differences.length > 0) {
+          throw new Error(`Target changed after preview: ${operation.path} (${differences.join(", ")})`);
         }
         return { operation, baseline, mode: resolveOperationMode(operation, baseline.kind) };
       }));
@@ -5060,8 +5148,9 @@ export default class VeiledChicagoControlPlane extends Plugin {
       const source = this.app.vault.getAbstractFileByPath(baseline.path);
       if (!(source instanceof TFile)) throw new Error(`Reviewed evidence source is no longer a file: ${baseline.path}`);
       const contents = await this.app.vault.read(source);
-      if (!targetMatchesBaseline(baseline, "file", contents, source.stat.mtime, source.stat.size)) {
-        throw new Error(`Evidence source changed after preview: ${baseline.path}`);
+      const differences = targetBaselineDifferences(baseline, "file", contents, source.stat.mtime, source.stat.size);
+      if (differences.length > 0) {
+        throw new Error(`Evidence source changed after preview: ${baseline.path} (${differences.join(", ")})`);
       }
     }
   }

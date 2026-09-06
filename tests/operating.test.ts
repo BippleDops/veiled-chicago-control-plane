@@ -5,6 +5,10 @@ import {
   buildDeclarationSelectionProposal,
   buildEventProposal,
   buildManagedNoteProposal,
+  buildSupportingTextProposal,
+  buildCaptureCorrectionProposal,
+  buildCandidateSupersessionProposal,
+  validateSupportingTextSelection,
   buildRunProposal as buildRunProposalRaw,
   buildSessionRoomProposal,
   buildTargetBaseline,
@@ -23,6 +27,7 @@ import {
   parsePlayerDeclarations,
   resolveOperationMode,
   targetMatchesBaseline,
+  targetBaselineDifferences,
   validateControlResult,
   validateManagedWritePath,
   validateProposal,
@@ -164,6 +169,24 @@ assert.equal(targetMatchesBaseline(missingBaseline, "file", "", 0, 0), false);
 assert.equal(targetMatchesBaseline(fileBaseline, "file", "before", 100, 6), true);
 assert.equal(targetMatchesBaseline(fileBaseline, "file", "changed", 100, 7), false);
 assert.equal(targetMatchesBaseline(fileBaseline, "file", "before", 101, 6), false);
+assert.deepEqual(targetBaselineDifferences(fileBaseline, "file", "before", 101, 6), ["modification time"]);
+assert.deepEqual(targetBaselineDifferences(fileBaseline, "file", "changed", 101, 7), ["content", "modification time", "size"]);
+assert.deepEqual(targetBaselineDifferences(fileBaseline, "file", null, 100, 6), ["content unavailable"]);
+assert.deepEqual(targetBaselineDifferences(fileBaseline, "folder", null, null, null), ["target kind"]);
+for (const baseline of [fileBaseline, missingBaseline]) {
+  for (const kind of ["file", "folder", "missing"] as const) {
+    for (const contents of [null, "before", "changed"]) {
+      for (const mtime of [null, 100, 101, Number.NaN]) {
+        for (const size of [null, 6, 7, Number.NaN]) {
+          const originalMatch = baseline.kind === kind && (kind !== "file"
+            ? contents === null && mtime === null && size === null
+            : contents !== null && baseline.contentHash === contentHash(contents) && baseline.mtime === mtime && baseline.size === size);
+          assert.equal(targetMatchesBaseline(baseline, kind, contents, mtime, size), originalMatch, "Diagnostic projection preserves every original kind/content/metadata refusal");
+        }
+      }
+    }
+  }
+}
 validateReviewedProposal({
   id: "reviewed",
   title: "Reviewed",
@@ -869,3 +892,58 @@ assert.ok(CONTROL_ACTIONS.filter((action) => action.kind === "script").every((ac
 assert.equal(CONTROL_ACTIONS.some((action) => action.id === ["run", "tactical", "audit"].join("-")), false);
 
 console.log("operating-tests PASS hardened invariants");
+
+{
+  const ledger = await import("../src/evidence-ledger");
+  const selectedText = "  未確認 🧙🏽‍♀️ é and ```literal\n\tcontinued exactly  ";
+  const sourceText = `# Source\n${selectedText}\nTail`;
+  const selection = { sourcePath: "2-World/Chicago/Source.md", sourceText, selectedText, from: { line: 1, ch: 0 }, to: { line: 2, ch: 20 } };
+  const common = { title: "Synthetic source relation", reviewer: "Fixture reviewer", createdDate: "2026-09-05", proposalId: "vcg-fixture-note" };
+  validateSupportingTextSelection(selection);
+  const quote = buildSupportingTextProposal({ ...common, selection });
+  assert.equal(quote.canonImpact, "candidate-only");
+  assert.equal(quote.operations.length, 1);
+  assert.ok(quote.operations[0]!.contents.includes(selectedText), "Quoted Unicode and whitespace remain exact");
+  assert.ok(quote.operations[0]!.contents.includes(`\`\`\`\`text\n${selectedText}\n\`\`\`\``), "Literal fences cannot be closed by captured Markdown");
+  assert.match(quote.operations[0]!.contents, /zero-based lines and UTF-16 columns/);
+  assert.match(quote.operations[0]!.contents, /canon_status: "draft"/);
+  assert.deepEqual(quote.evidenceSources, [{ path: selection.sourcePath, contentHash: contentHash(sourceText) }]);
+  for (const invalid of [
+    { ...selection, selectedText: selectedText.trim() },
+    { ...selection, from: { line: 1, ch: 0.5 } },
+    { ...selection, to: { line: 9, ch: 0 } },
+    { ...selection, from: selection.to, to: selection.from },
+    { ...selection, sourcePath: "2-World/../Outside.md" }
+  ]) assert.throws(() => validateSupportingTextSelection(invalid));
+  assert.throws(() => validateSupportingTextSelection({ sourcePath: selection.sourcePath, sourceText: "🧙", selectedText: "\uDDD9", from: { line: 0, ch: 1 }, to: { line: 0, ch: 2 } }), /surrogate pair/);
+
+  const original = ledger.createEvidenceRecord({ evidenceType: "table-fact", authorityMode: "played-observation", audience: "dm", actor: "Rosa", sessionOrConcern: "Session 8", source: { runtimeOrigin: "control-plane:fixture" }, sourceSnapshotHash: contentHash(selectedText), payloadVerbatim: selectedText, captureTimestamp: "2026-09-05T12:00:00.000Z" });
+  const evidenceJsonl = ledger.serializeLedgerJsonl([original]);
+  const correction = buildCaptureCorrectionProposal({ ...common, originalId: original.id, correction: "The statement was a question, not a confirmed outcome.", evidenceJsonl });
+  assert.equal(correction.canonImpact, "candidate-only");
+  assert.equal(correction.operations.length, 1);
+  assert.match(correction.operations[0]!.path, /Operations Inbox\/Corrections\//);
+  assert.ok(correction.operations[0]!.contents.includes(original.id));
+  assert.ok(correction.operations[0]!.contents.includes(original.fingerprint));
+  assert.ok(correction.operations[0]!.contents.includes(selectedText));
+  assert.ok(correction.operations[0]!.contents.includes('"originalDisposition": "pending"'));
+  assert.equal(ledger.serializeLedgerJsonl([original]), evidenceJsonl);
+  assert.deepEqual(correction.evidenceSources, [{ path: VAULT_PATHS.evidenceLedger, contentHash: contentHash(evidenceJsonl) }]);
+  assert.throws(() => buildCaptureCorrectionProposal({ ...common, originalId: "vc4-evidence-missing", correction: "Correction", evidenceJsonl }), /missing/);
+  assert.throws(() => buildCaptureCorrectionProposal({ ...common, originalId: original.id, correction: "Correction", evidenceJsonl: evidenceJsonl + evidenceJsonl }), /duplicate/);
+
+  const earlier = ledger.createCanonProposalRecord({ evidenceIds: [original.id], targetPath: "2-World/Chicago/Person.md", targetVersionHash: contentHash("Before"), currentValue: "Before", proposedValue: "Earlier candidate", exactDiff: "- Before\n+ Earlier candidate", affectedBacklinks: [], claimClass: "observed", createdAt: "2026-09-05T12:00:00.000Z" });
+  const replacement = ledger.createCanonProposalRecord({ ...earlier, proposedValue: "Replacement candidate", exactDiff: "- Before\n+ Replacement candidate" });
+  const proposalJsonl = ledger.serializeLedgerJsonl([earlier, replacement]);
+  const supersession = buildCandidateSupersessionProposal({ ...common, earlierId: earlier.id, replacementId: replacement.id, reason: "Reviewer explicitly prefers the clarified candidate", proposalJsonl });
+  const body = supersession.operations[0]!.contents;
+  for (const value of [earlier.id, replacement.id, earlier.fingerprint, replacement.fingerprint, earlier.exactDiff, replacement.exactDiff]) assert.ok(body.includes(value));
+  assert.match(body, /both typed candidates remain pending/);
+  assert.equal(supersession.operations.length, 1);
+  assert.equal(supersession.canonImpact, "candidate-only");
+  assert.equal(ledger.serializeLedgerJsonl([earlier, replacement]), proposalJsonl);
+  assert.throws(() => buildCandidateSupersessionProposal({ ...common, earlierId: earlier.id, replacementId: earlier.id, reason: "Not valid", proposalJsonl }), /two different/);
+  const otherOwner = ledger.createCanonProposalRecord({ ...replacement, targetPath: "2-World/Chicago/Other.md" });
+  assert.throws(() => buildCandidateSupersessionProposal({ ...common, earlierId: earlier.id, replacementId: otherOwner.id, reason: "Not related", proposalJsonl: ledger.serializeLedgerJsonl([earlier, otherOwner]) }), /same owner/);
+}
+console.log("managed-evidence-core-tests PASS exact Unicode source ranges, pending correction and explicit candidate replacement notes with immutable originals");
