@@ -113,7 +113,7 @@ No shell is involved. The wrapper maintains a second allowlist, accepts no arbit
 
 The interpreter (`python3` by default, resolved from the desktop app's `PATH`) and the display-only tool paths probed by the Runtime & Tool Health view (Obsidian CLI, n8n, ffmpeg, whisper-cli, and the Whisper model) are configurable under **Settings → Veiled Chicago Control Plane → Environment**. Empty fields fall back to the compiled defaults, which are the former hardcoded Homebrew locations.
 
-Local automation is disabled by default. Start/stop actions require confirmation by default. Terminal, recording, process, external, integration, script, and workflow actions cannot be dispatched from Markdown; terminal and process actions also remain protocol-unsafe and cannot run through `obsidian://vc-control`.
+Local automation is disabled by default. Start/stop actions require confirmation by default. Terminal, recording, process, integration, script, and workflow actions cannot be dispatched from Markdown; terminal and process actions also remain protocol-unsafe and cannot run through `obsidian://vc-control`. There is no action kind that opens arbitrary external URLs; web references go through the fixed Web Viewer allowlist only.
 
 ## Vault hierarchy contract
 

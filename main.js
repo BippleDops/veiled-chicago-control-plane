@@ -3203,9 +3203,6 @@ function normalizeDeployment(value) {
   if (typeof value !== "string" || !value.trim()) return "UNDECLARED";
   return value.trim().replace(/[-_]+/g, " ").toUpperCase();
 }
-function openExternalUrl(raw) {
-  window.open(raw, "_blank", "noopener,noreferrer");
-}
 function attributeToken(value) {
   if (typeof value !== "string") return null;
   const token = value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
@@ -3248,7 +3245,6 @@ function successfulActionReceipt(action) {
       return { label: "SUCCESS", announcement: "completed" };
     case "command":
     case "integration":
-    case "external":
       return { label: "DISPATCHED", announcement: "adapter dispatched" };
     default:
       return { label: "OPENED", announcement: "opened" };
@@ -4725,8 +4721,6 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
           return { available: false, reason: "The vault has no local filesystem adapter." };
         }
         return this.fileAt(VAULT_PATHS.controlWrapper) ? { available: true } : { available: false, reason: `Missing ${VAULT_PATHS.controlWrapper}.` };
-      case "external":
-        return action.target && /^https?:\/\//i.test(action.target) ? { available: true } : { available: false, reason: "External URL is invalid." };
       default:
         return { available: true };
     }
@@ -4844,9 +4838,6 @@ var VeiledChicagoControlPlane = class extends import_obsidian3.Plugin {
         break;
       case "integration":
         await this.openWebViewer(action);
-        break;
-      case "external":
-        if (action.target) openExternalUrl(action.target);
         break;
       case "workflow":
         await this.executeWorkflow(action.id);

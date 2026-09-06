@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { ACTION_BY_ID, CONTROL_ACTIONS, CONTROL_BLOCK_LIMITS, parseControlBlock } from "../src/actions";
+import { ACTION_BY_ID, ACTION_KINDS, CONTROL_ACTIONS, CONTROL_BLOCK_LIMITS, parseControlBlock } from "../src/actions";
+
+for (const kind of ACTION_KINDS) {
+  assert.ok(CONTROL_ACTIONS.some((action) => action.kind === kind), `declared action kind ${kind} has no compiled action`);
+}
+assert.equal(ACTION_KINDS.includes("external" as never), false, "the unreachable external kind must stay retired");
 
 for (const action of CONTROL_ACTIONS) {
   assert.equal(action.allowedSources.includes("view"), true, `${action.id} must remain available in the first-party view`);

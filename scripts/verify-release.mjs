@@ -77,6 +77,28 @@ const actionIds = [...actionSource.matchAll(/^\s{4}id: "([a-z0-9-]+)",$/gm)].map
 const duplicateActionIds = actionIds.filter((id, index) => actionIds.indexOf(id) !== index);
 if (duplicateActionIds.length > 0) errors.push(`duplicate action IDs: ${[...new Set(duplicateActionIds)].join(", ")}`);
 if (actionIds.length !== 56) errors.push(`compiled action registry must contain exactly 56 actions; got ${actionIds.length}`);
+const declaredKinds = [
+  ...(actionSource.match(/^export const ACTION_KINDS = \[([^\]]+)\] as const;$/m)?.[1] ?? "").matchAll(/"([a-z-]+)"/g)
+].map((match) => match[1]);
+if (declaredKinds.length === 0) errors.push("src/actions.ts must declare ACTION_KINDS as a const tuple");
+if (!actionSource.includes("export type ActionKind = (typeof ACTION_KINDS)[number];")) {
+  errors.push("ActionKind must be derived from ACTION_KINDS so the tuple stays exhaustive");
+}
+const usedKinds = [...actionSource.matchAll(/^\s{4}kind: "([a-z-]+)",?$/gm)].map((match) => match[1]);
+if (usedKinds.length !== actionIds.length) {
+  errors.push(`every compiled action must declare a kind; found ${usedKinds.length} kinds for ${actionIds.length} actions`);
+}
+for (const kind of declaredKinds) {
+  if (!usedKinds.includes(kind)) errors.push(`ActionKind "${kind}" is declared but no compiled action uses it`);
+}
+for (const kind of new Set(usedKinds)) {
+  if (!declaredKinds.includes(kind)) errors.push(`compiled action uses undeclared kind "${kind}"`);
+}
+for (const retiredKind of ["external"]) {
+  if (declaredKinds.includes(retiredKind) || readFileSync("src/main.ts", "utf8").includes(`case "${retiredKind}":`)) {
+    errors.push(`retired action kind "${retiredKind}" must not return to the registry or dispatcher`);
+  }
+}
 for (const file of ["src/actions.ts", "main.js", "companion/vcg_control.py"]) {
   const contents = readFileSync(file, "utf8");
   for (const retiredToken of ["tactical-ready", "--strict-ready"]) {

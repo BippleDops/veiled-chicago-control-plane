@@ -239,10 +239,6 @@ function normalizeDeployment(value: unknown): string {
   return value.trim().replace(/[-_]+/g, " ").toUpperCase();
 }
 
-function openExternalUrl(raw: string): void {
-  window.open(raw, "_blank", "noopener,noreferrer");
-}
-
 function attributeToken(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const token = value
@@ -323,7 +319,6 @@ function successfulActionReceipt(action: ControlAction): { readonly label: strin
       return { label: "SUCCESS", announcement: "completed" };
     case "command":
     case "integration":
-    case "external":
       return { label: "DISPATCHED", announcement: "adapter dispatched" };
     default:
       return { label: "OPENED", announcement: "opened" };
@@ -2016,10 +2011,6 @@ export default class VeiledChicagoControlPlane extends Plugin {
         return this.fileAt(VAULT_PATHS.controlWrapper)
           ? { available: true }
           : { available: false, reason: `Missing ${VAULT_PATHS.controlWrapper}.` };
-      case "external":
-        return action.target && /^https?:\/\//i.test(action.target)
-          ? { available: true }
-          : { available: false, reason: "External URL is invalid." };
       default:
         return { available: true };
     }
@@ -2146,9 +2137,6 @@ export default class VeiledChicagoControlPlane extends Plugin {
         break;
       case "integration":
         await this.openWebViewer(action);
-        break;
-      case "external":
-        if (action.target) openExternalUrl(action.target);
         break;
       case "workflow":
         await this.executeWorkflow(action.id);
