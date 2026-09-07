@@ -27,10 +27,11 @@ Reload Obsidian, enable the plugin under **Community plugins**, and open the con
 ## What it does
 
 - Builds a responsive, semantic HTML application shell with Home, Session, Create, World, Tools, and System routes.
-- Registers 79 fixed navigation, evidence, lifecycle, table, governance, installed-plugin, integration, and local-script actions while retaining every prior action ID.
+- Registers 80 fixed navigation, evidence, lifecycle, table, governance, installed-plugin, integration, and local-script actions while retaining every prior action ID.
 - Provides native fuzzy command search with query-aware ranking, capped favorites and recents, bounded in-memory route history, and a persistent observed-context pane.
 - Opens or reuses exactly one Control Plane leaf at layout ready by default; the validated `startupSurface` setting can leave the saved layout unchanged.
 - Groups dense route actions by their compiled taxonomy and exposes keyboard-operable in-page group links without duplicating actions.
+- Places World route actions before its entity navigator, including **Open Playable Maps** for the fixed Mundane/Veiled map library and Chicago canvases. This note action is available in governed search, the command palette and `vcg-control` blocks; it does not activate a map or choose a session.
 - Provides a lazy, fixed-root entity navigator over cached frontmatter for NPCs, locations, factions, items, and session records, with debounced search and explicit result relationships; it does not read note bodies or claim semantic similarity.
 - Provides a dynamic Live Edge Router that reads explicit Current State and a separately selected active room without inferring chronology.
 - Creates schema-driven draft notes through preview-bound target baselines and a rollback-aware transaction broker.

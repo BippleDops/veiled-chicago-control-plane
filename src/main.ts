@@ -996,8 +996,8 @@ class ControlPlaneView extends ItemView {
         ]));
         return;
       case "world":
-        this.renderEntityNavigator(container);
         this.renderRouteActions(container, route);
+        this.renderEntityNavigator(container);
         return;
       case "session":
         this.renderRouteActions(container, route, new Set(["set-active-session-room"]));

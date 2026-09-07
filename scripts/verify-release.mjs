@@ -82,7 +82,7 @@ const actionSource = readFileSync("src/actions.ts", "utf8");
 const actionIds = [...actionSource.matchAll(/^\s{4}id: "([a-z0-9-]+)",$/gm)].map((match) => match[1]);
 const duplicateActionIds = actionIds.filter((id, index) => actionIds.indexOf(id) !== index);
 if (duplicateActionIds.length > 0) errors.push(`duplicate action IDs: ${[...new Set(duplicateActionIds)].join(", ")}`);
-if (actionIds.length !== 79) errors.push(`compiled action registry must contain exactly 79 actions; got ${actionIds.length}`);
+if (actionIds.length !== 80) errors.push(`compiled action registry must contain exactly 80 actions; got ${actionIds.length}`);
 for (const file of ["src/actions.ts", "main.js", "companion/vcg_control.py"]) {
   const contents = readFileSync(file, "utf8");
   for (const retiredToken of ["tactical-ready", "--strict-ready"]) {
@@ -102,6 +102,7 @@ for (const requiredAction of [
   "open-sessions-base",
   "open-npcs-base",
   "open-locations-base",
+  "open-playable-maps",
   "open-review-queue-base",
   "create-managed-note",
   "capture-quick-inbox",

@@ -32,6 +32,7 @@ export const VAULT_PATHS = {
   factionFronts: "1-Campaign/DM/Faction Fronts.md",
   npcReference: "1-Campaign/DM/NPC Quick Reference.md",
   mapRegistry: "1-Campaign/DM/Map Bundles/Map Bundle Registry.md",
+  playableMaps: "2-World/Chicago/Maps/Playable Chicago — Fantasy Maps.md",
   playerPortal: "1-Campaign/Party/Player Portal.md",
   quickSearch: "1-Campaign/DM/Quick Search.md",
   campaignGaps: "1-Campaign/DM/Quest Dependency Graph.md",

@@ -44,7 +44,7 @@ assert.equal(
 );
 assert.equal(resolveWebViewerActionUrl("unknown-action", "https://5e.tools/", "ignored"), null);
 
-assert.equal(CONTROL_ACTIONS.length, 79);
+assert.equal(CONTROL_ACTIONS.length, 80);
 for (const id of ["open-veiled-map", "open-5etools", "open-kobold-club"]) {
   const action = ACTION_BY_ID.get(id);
   assert.equal(action?.kind, "integration", `${id} must use the core Web Viewer integration path`);

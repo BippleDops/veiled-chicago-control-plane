@@ -86,3 +86,38 @@ assert.equal(await plugin.openEntityPath(first), false);
 assert.equal(notices.length, noticeCount, "An unloaded entrypoint must not display even an invalid-root Notice");
 
 console.log("retrieval-runtime-tests PASS result selection, return context, failed navigation, and unload boundary");
+
+// The World front door must remain above even a long entity result section.
+const renderedSections: string[] = [];
+const routeView: any = Object.assign(Object.create(methods), {
+  renderRouteActions: (_container: unknown, route: string) => renderedSections.push(`${route}-actions`),
+  renderEntityNavigator: () => renderedSections.push("entity-navigator")
+});
+routeView.renderRoute({}, "world", {});
+assert.deepEqual(renderedSections, ["world-actions", "entity-navigator"]);
+
+const mapsAction = module.exports.ACTION_BY_ID.get("open-playable-maps");
+const mapsTarget = "2-World/Chicago/Maps/Playable Chicago — Fantasy Maps.md";
+const navigationCalls: string[] = [];
+const activity: Array<[string, boolean]> = [];
+let mapsExist = true;
+const mapSettings = { activeSessionRoom: "1-Campaign/Sessions/Session 9", activeSessionName: "Session 9", mapIntegrationEnabled: false };
+const mapPlugin: any = Object.assign(Object.create(pluginMethods), {
+  unloading: false, runningActions: new Set(), settings: mapSettings,
+  fileAt: (path: string) => mapsExist && path === mapsTarget ? { path } : null,
+  openFile: async (file: { path: string }) => { navigationCalls.push(file.path); },
+  tryRecordRecentAction: async (id: string, success: boolean) => { activity.push([id, success]); },
+  announceToViews: () => {}
+});
+assert.deepEqual(mapPlugin.getAvailability(mapsAction), { available: true }, "Local map navigation does not require the network map integration");
+await mapPlugin.executeAction("open-playable-maps", "block");
+assert.deepEqual(navigationCalls, [mapsTarget]);
+assert.deepEqual(activity, [["open-playable-maps", true]]);
+assert.deepEqual(mapSettings, { activeSessionRoom: "1-Campaign/Sessions/Session 9", activeSessionName: "Session 9", mapIntegrationEnabled: false });
+mapsExist = false;
+assert.deepEqual(mapPlugin.getAvailability(mapsAction), { available: false, reason: `Missing note: ${mapsTarget}` });
+await mapPlugin.executeAction("open-playable-maps", "command");
+await mapPlugin.executeAction("open-playable-maps?path=other", "protocol");
+assert.deepEqual(navigationCalls, [mapsTarget], "A missing owner or parameterized action cannot create or open another note");
+assert.deepEqual(activity, [["open-playable-maps", true], ["open-playable-maps", false]]);
+console.log("playable-map-navigation PASS fixed owner, source guards, missing target, preserved room, and World action order");

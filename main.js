@@ -1293,6 +1293,7 @@ var VAULT_PATHS = {
   factionFronts: "1-Campaign/DM/Faction Fronts.md",
   npcReference: "1-Campaign/DM/NPC Quick Reference.md",
   mapRegistry: "1-Campaign/DM/Map Bundles/Map Bundle Registry.md",
+  playableMaps: "2-World/Chicago/Maps/Playable Chicago \u2014 Fantasy Maps.md",
   playerPortal: "1-Campaign/Party/Player Portal.md",
   quickSearch: "1-Campaign/DM/Quick Search.md",
   campaignGaps: "1-Campaign/DM/Quest Dependency Graph.md",
@@ -2797,6 +2798,16 @@ var BASE_CONTROL_ACTIONS = [
     protocolSafe: true
   },
   {
+    id: "open-playable-maps",
+    title: "Open Playable Maps",
+    description: "Browse Mundane and Veiled battlemaps and connected Chicago canvases.",
+    group: "World and maps",
+    icon: "map-pinned",
+    kind: "note",
+    target: VAULT_PATHS.playableMaps,
+    protocolSafe: true
+  },
+  {
     id: "open-map-registry",
     title: "Map Bundle Registry",
     description: "Open readiness gates and approved map bundles.",
@@ -3106,6 +3117,7 @@ var ACTION_NAVIGATION = {
   "open-npc-reference": { route: "world", verb: "OPEN", keywords: ["people", "lookup"] },
   "open-npcs-base": { route: "world", verb: "OPEN", keywords: ["database", "base", "people"] },
   "open-locations-base": { route: "world", verb: "OPEN", keywords: ["database", "base", "places"] },
+  "open-playable-maps": { route: "world", verb: "OPEN", keywords: ["battlemaps", "mundane", "veiled", "fantasy", "canvas", "chicago"] },
   "open-map-registry": { route: "world", verb: "OPEN", keywords: ["bundles", "readiness", "atlas"] },
   "open-player-portal": { route: "world", verb: "OPEN", keywords: ["player safe", "handout"] },
   "open-veiled-map": { route: "tools", verb: "OPEN", keywords: ["chicago", "web viewer", "vite"] },
@@ -8137,8 +8149,8 @@ var ControlPlaneView = class extends import_obsidian3.ItemView {
         ]));
         return;
       case "world":
-        this.renderEntityNavigator(container);
         this.renderRouteActions(container, route);
+        this.renderEntityNavigator(container);
         return;
       case "session":
         this.renderRouteActions(container, route, /* @__PURE__ */ new Set(["set-active-session-room"]));

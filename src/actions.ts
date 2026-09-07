@@ -557,6 +557,16 @@ const BASE_CONTROL_ACTIONS = [
     protocolSafe: true
   },
   {
+    id: "open-playable-maps",
+    title: "Open Playable Maps",
+    description: "Browse Mundane and Veiled battlemaps and connected Chicago canvases.",
+    group: "World and maps",
+    icon: "map-pinned",
+    kind: "note",
+    target: VAULT_PATHS.playableMaps,
+    protocolSafe: true
+  },
+  {
     id: "open-map-registry",
     title: "Map Bundle Registry",
     description: "Open readiness gates and approved map bundles.",
@@ -874,6 +884,7 @@ const ACTION_NAVIGATION = {
   "open-npc-reference": { route: "world", verb: "OPEN", keywords: ["people", "lookup"] },
   "open-npcs-base": { route: "world", verb: "OPEN", keywords: ["database", "base", "people"] },
   "open-locations-base": { route: "world", verb: "OPEN", keywords: ["database", "base", "places"] },
+  "open-playable-maps": { route: "world", verb: "OPEN", keywords: ["battlemaps", "mundane", "veiled", "fantasy", "canvas", "chicago"] },
   "open-map-registry": { route: "world", verb: "OPEN", keywords: ["bundles", "readiness", "atlas"] },
   "open-player-portal": { route: "world", verb: "OPEN", keywords: ["player safe", "handout"] },
   "open-veiled-map": { route: "tools", verb: "OPEN", keywords: ["chicago", "web viewer", "vite"] },

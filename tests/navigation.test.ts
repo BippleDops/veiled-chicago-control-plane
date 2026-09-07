@@ -292,12 +292,13 @@ assert.deepEqual(
   [],
   "Every 1.2 action ID must remain present in 1.3."
 );
-assert.equal(CONTROL_ACTIONS.length, 79);
+assert.equal(CONTROL_ACTIONS.length, 80);
 assert.equal(currentActionIds.size, CONTROL_ACTIONS.length);
 assert.equal(validateActionNavigation(CONTROL_ACTIONS).length, CONTROL_ACTIONS.length);
 assert.deepEqual(
   [
     "open-omnisearch",
+    "open-playable-maps",
     "select-player-declaration",
     "capture-table-fact",
     "capture-selection-evidence",
@@ -327,7 +328,7 @@ assert.deepEqual(
 );
 assert.equal(
   [...currentActionIds].filter((id) => !(V1_2_ACTION_IDS as readonly string[]).includes(id)).length,
-  24
+  25
 );
 assert.equal(ACTION_BY_ID.get("open-quick-switcher")?.target, "switcher:open");
 assert.equal(ACTION_BY_ID.get("open-omnisearch")?.target, "omnisearch:show-modal");
@@ -337,4 +338,12 @@ assert.equal(ACTION_BY_ID.get("save-workspace")?.target, "workspaces:save");
 assert.equal(ACTION_BY_ID.get("start-audio-recorder")?.target, "audio-recorder:start");
 assert.match(ACTION_BY_ID.get("start-audio-recorder")?.confirm ?? "", /consent/i);
 
-console.log("navigation-tests PASS routes, normalization, history, 55-ID compatibility, and 79-action registry");
+console.log("navigation-tests PASS routes, normalization, history, 55-ID compatibility, and 80-action registry");
+
+const playableMaps = ACTION_BY_ID.get("open-playable-maps")!;
+assert.equal(playableMaps.target, "2-World/Chicago/Maps/Playable Chicago — Fantasy Maps.md");
+assert.equal(playableMaps.route, "world");
+assert.equal(playableMaps.kind, "note");
+for (const query of ["playable maps", "mundane battlemaps", "veiled fantasy", "chicago canvas"]) {
+  assert.equal(rankActionsForSearch(CONTROL_ACTIONS, query)[0]?.action.id, playableMaps.id, query);
+}

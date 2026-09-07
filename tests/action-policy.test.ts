@@ -98,3 +98,9 @@ assert.doesNotMatch(
 );
 
 console.log("action-policy-tests PASS source guards, Markdown limits, query wiring, and native session selection");
+
+const playableMaps = ACTION_BY_ID.get("open-playable-maps")!;
+assert.deepEqual(playableMaps.allowedSources, ["view", "command", "block", "protocol"]);
+assert.deepEqual(parseControlBlock("actions: open-playable-maps").actions, [playableMaps.id]);
+assert.throws(() => parseControlBlock("actions: open-playable-maps\npath: 1-Campaign/DM/Other.md"), /Unsupported key/);
+assert.throws(() => parseControlBlock("actions: open-playable-maps?path=other"), /Unknown action/);
